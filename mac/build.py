@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "mac" / "build"
 NAME = "Convertify"
-VERSION = "1.4.1"
+VERSION = "1.4.2"
 BUNDLE_ID = "com.koderking25.convertify"
 APP = OUT / f"{NAME}.app"
 # updater.py belongs here too: without it the app imported nothing for updates and every check
@@ -126,10 +126,16 @@ def main():
     print("  bundling ffmpeg, so a Mac with nothing installed can still make an MP3")
     sys.path.insert(0, str(ROOT / "tools"))
     import bundle_tools
-    placed = bundle_tools.bundle("ffmpeg", res / "tools", say=lambda m: print("  " + m.strip()))
-    if not bundle_tools.check(placed, say=lambda m: print("  " + m.strip())):
-        print("  ffmpeg would not travel properly; stopping rather than shipping something broken")
-        return 1
+    # ffprobe as well as ffmpeg. Without it the check that a finished file really is audio of
+    # about the right length could never run: it looked for ffprobe, found none on a Mac that
+    # had not installed one separately, and quietly gave up. It passed in testing only because
+    # this machine happened to have Homebrew's.
+    for tool in ("ffmpeg", "ffprobe"):
+        placed = bundle_tools.bundle(tool, res / "tools", say=lambda m: print("  " + m.strip()))
+        if not bundle_tools.check(placed, say=lambda m: print("  " + m.strip())):
+            print(f"  {tool} would not travel properly; stopping rather than shipping "
+                  f"something broken")
+            return 1
 
     launcher = macos / NAME
     launcher.write_text(LAUNCHER.replace("__VERSION__", VERSION))

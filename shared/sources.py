@@ -31,7 +31,7 @@ MAX_SONG_SECONDS = 15 * 60
 # 230 MB and half a minute, which is reasonable for taking five minutes out of a long concert or
 # a live set. Beyond that it is a sleep video or a stream, and fetching half a gigabyte to use
 # five minutes of it is not.
-LONGEST_TO_FETCH = 4 * 60 * 60
+LONGEST_TO_FETCH = 24 * 60 * 60     # only when trimming, where length stops mattering
 BIGGEST_FILE = 300 * 1024 * 1024          # normally
 BIGGEST_FILE_WHEN_TRIMMING = 600 * 1024 * 1024
 
@@ -275,10 +275,9 @@ def friendly_download_error(msg):
                 "the page.")
     if "too long or not downloadable" in m or "does not pass filter" in m:
         longest = int(MAX_SONG_SECONDS // 60)
-        hours = int(LONGEST_TO_FETCH // 3600)
-        return (f"That recording is longer than {longest} minutes, so Midify will not make all of "
-                "it. Tick 'Only make the first few minutes' above the search box, then try again. "
-                f"That works for recordings up to {hours} hours long.")
+        return (f"That recording is longer than {longest} minutes, which is more than this will "
+                f"take in one go. Tick 'Only the first ... minutes', say how much of it you want, "
+                f"and try again. Length stops mattering once you do.")
     if "max_filesize" in m or "larger than max" in m:
         return "That file is too big. Pick a shorter video."
     if "timed out" in m or "urlopen error" in m or "network" in m or "connection" in m:
@@ -302,6 +301,18 @@ def _is_permanent(message):
 
 class Stalled(Exception):
     """Bytes stopped arriving long enough that waiting further is not worth it."""
+
+
+class Enough(Exception):
+    """We have all the bytes the wanted part needs, so there is no reason to keep going."""
+
+
+# How much more than the arithmetic says to take. Bitrate is an average, so the opening minutes
+# of a recording can be denser than the rest; 1.35 was enough on the one measured, and this is
+# comfortably past that. The cost of overshooting is a few seconds, the cost of undershooting is
+# a track that stops early, so it leans one way on purpose.
+MARGIN = 1.6
+SPARE_BYTES = 3 * 1024 * 1024
 
 
 # How long a download may go without a single byte before it is treated as stuck. Generous,
@@ -331,21 +342,43 @@ def _needs_a_fresh_address(message):
 def duration_filter(seconds=None):
     """What lengths the downloader will accept.
 
-    Normally fifteen minutes. When only part of a recording is being made, up to two hours, because
-    the file is fetched whole and cut afterwards."""
+    Fifteen minutes when the whole thing is wanted, because the whole thing has to come down.
+
+    When only the first few minutes are wanted, length stops mattering: the download is stopped
+    once enough bytes have arrived for the part being kept. A twelve hour recording used to be
+    refused outright even with nine minutes asked for, which is the one case where trimming is
+    most obviously the right thing to do. The ceiling that remains is a day, which exists only
+    to catch a stream that reports an absurd length."""
     longest = LONGEST_TO_FETCH if seconds else MAX_SONG_SECONDS
-    # Less than or equal, so a recording of exactly four hours is allowed. With "<" it was
-    # refused while the message promised recordings "up to 4 hours".
+    # Less than or equal, so a recording of exactly the limit is allowed. With "<" it was
+    # refused while the message promised recordings up to that length.
     return f"duration <= {longest} & !is_live"
 
 
-def download_youtube_audio(video_id, dest_dir, on_progress=None, cancel=None, seconds=None):
+def download_youtube_audio(video_id, dest_dir, on_progress=None, cancel=None, seconds=None,
+                           whole_file=False):
     """Download one video's audio into dest_dir. Returns the file path.
 
-    `seconds` is how much of it is wanted. When it is given, two things change: a recording longer
-    than Midify's usual limit is allowed, because only part of it is being made, and only that part
-    is fetched. Five minutes of a twenty six minute concert is a fifth of the download."""
+    `seconds` is how much of it is wanted. When it is given, the download is stopped as soon as
+    enough bytes have arrived for that much audio, and the rest is never fetched.
+
+    That matters more than it sounds. Asking for nine minutes of a twelve hour recording used to
+    mean refusing it outright, because the whole 699 MB would have had to come down to keep 8.7 MB
+    of it. Asking YouTube for a time range instead is possible and desperately slow: measured at
+    281 seconds for those nine minutes, against 7.7 seconds for stopping a normal download once
+    it had enough. So it is fetched normally and simply cut off.
+
+    `whole_file` turns the stopping off, for the second attempt when the first came up short."""
     dest_dir = Path(dest_dir)
+    # How many bytes the wanted part needs. The length comes from the lookup, which a search has
+    # usually already paid for.
+    total_seconds = None
+    if seconds and not whole_file:
+        try:
+            total_seconds = (video_info(video_id) or {}).get("duration")
+        except Exception:                                  # noqa: BLE001
+            total_seconds = None
+    cap = {"bytes": None}
 
     moved = {"bytes": 0, "at": _now(), "speed": 0.0, "eta": None, "total": 0}
 
@@ -367,6 +400,16 @@ def download_youtube_audio(video_id, dest_dir, on_progress=None, cancel=None, se
         moved["eta"] = d.get("eta")
         total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
         moved["total"] = total or moved["total"]
+
+        # Only the first few minutes are wanted, so stop once they have arrived.
+        if seconds and not whole_file and total and total_seconds and total_seconds > seconds:
+            if cap["bytes"] is None:
+                cap["bytes"] = int(total * (seconds / total_seconds) * MARGIN) + SPARE_BYTES
+            if cap["bytes"] < total and got >= cap["bytes"]:
+                raise Enough()
+            moved["total"] = min(total, cap["bytes"] or total)
+            total = moved["total"]
+
         if on_progress and total:
             try:
                 on_progress(min(1.0, got / total), dict(moved))
@@ -381,7 +424,11 @@ def download_youtube_audio(video_id, dest_dir, on_progress=None, cancel=None, se
             "quiet": True,
             "no_warnings": True,
             "progress_hooks": [hook],
-            "max_filesize": BIGGEST_FILE_WHEN_TRIMMING if seconds else BIGGEST_FILE,
+            # No ceiling when only part of it is being taken: we stop the download ourselves,
+            # so what the whole file would have weighed is beside the point. With one, a twelve
+            # hour recording was refused before a single byte arrived.
+            "max_filesize": None if (seconds and not whole_file)
+                            else (BIGGEST_FILE_WHEN_TRIMMING if seconds else BIGGEST_FILE),
             "retries": 5,
             "fragment_retries": 10,
             # A slow connection is not a broken one. Thirty seconds was short enough to give up
@@ -416,6 +463,11 @@ def download_youtube_audio(video_id, dest_dir, on_progress=None, cancel=None, se
         try:
             with yt_dlp.YoutubeDL(options(at_once, patience)) as ydl:
                 ydl.download([url])
+            break
+        except Enough:
+            # Stopped on purpose. yt-dlp leaves what it had as a .part file; that is the file.
+            for half in dest_dir.glob("source.*.part"):
+                half.rename(half.with_suffix(""))
             break
         except yt_dlp.utils.DownloadCancelled:
             raise

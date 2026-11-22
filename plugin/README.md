@@ -28,11 +28,16 @@ list. Only a host's own scripting can place a clip, which is what `daw/reaper` d
 
 ## Building
 
-    cmake -B build -DJUCE_DIR=/path/to/JUCE -DCMAKE_BUILD_TYPE=Release
+    git clone --depth 1 https://github.com/juce-framework/JUCE.git ~/JUCE
+    cmake -B build -DJUCE_DIR=$HOME/JUCE -DCMAKE_BUILD_TYPE=Release
     cmake --build build --config Release -j8
 
 Needs CMake and the macOS Command Line Tools; full Xcode is not required. JUCE 9 brings the
 VST3 SDK with it. The build installs into `~/Library/Audio/Plug-Ins/` on its own.
+
+Keep JUCE somewhere that lasts. The first build of this used `/tmp/JUCE-src`, and a month
+later macOS had cleaned it out, so the next `cmake` failed on a missing directory rather than
+on anything to do with the plugin.
 
 Checked with `auval -v aufx Cvt1 Cvfy`, which is the validation Logic runs before it will load
 an Audio Unit, and loaded on a track in Reaper as both AU and VST3.

@@ -275,6 +275,14 @@ def kept_source(video_id, limit_seconds):
         return p if p.exists() else None
 
 
+def forget_kept(video_id):
+    """Drop a held copy, for when it turned out not to have enough of the recording in it."""
+    with KEEP_LOCK:
+        e = KEPT.pop(video_id, None)
+    if e:
+        shutil.rmtree(Path(e["path"]).parent, ignore_errors=True)
+
+
 def keep_source(video_id, src, seconds):
     """Hold on to the downloaded audio in case another format is asked for next.
 
@@ -320,9 +328,22 @@ def check_it_is_real(path, kind, expected_seconds=None):
                            f"{expected_seconds:.0f}s. It was cut short.")
 
 
+@functools.lru_cache(maxsize=1)
+def ffprobe():
+    """The ffprobe that travels with the app, or whatever this Mac has, or nothing.
+
+    The bundled one comes first on purpose. Looking at the system first meant that on a Mac
+    with no ffprobe installed there was no ffprobe at all, and the check that a finished file
+    is really audio of about the right length quietly did nothing on every copy but this one."""
+    beside = Path(FFMPEG).parent / "ffprobe"
+    return str(beside) if beside.exists() else (shutil.which("ffprobe") or "")
+
+
 def audio_seconds(path):
-    """How long a file actually is, by asking ffmpeg, or None if it will not say."""
-    probe = shutil.which("ffprobe") or str(Path(FFMPEG).parent / "ffprobe")
+    """How long a file actually is, by asking ffprobe, or None if it will not say."""
+    probe = ffprobe()
+    if not probe:
+        return None
     try:
         run = subprocess.run([probe, "-v", "error", "-show_entries", "format=duration",
                               "-of", "default=nw=1:nk=1", str(path)],
@@ -381,6 +402,7 @@ def work_on(job):
             job.slow = bool(speed and speed < SLOW_CONNECTION)
 
         vid = sources.youtube_id(job.link)
+        trimmed_early = False
         already = kept_source(vid, job.limit_seconds)
         if already:
             job.stage = "Already have the audio, straight to it"
@@ -391,6 +413,7 @@ def work_on(job):
                                                  cancel=lambda: job.cancelled,
                                                  seconds=job.limit_seconds)
             src = keep_source(vid, src, job.seconds)
+            trimmed_early = bool(job.limit_seconds)
         if job.cancelled:
             raise KeyboardInterrupt
         spec = FORMATS[job.kind]
@@ -407,12 +430,30 @@ def work_on(job):
         # Writing straight into Downloads meant a conversion that failed half way, or ran out
         # of disk, left a broken file sitting there looking like the real thing.
         building = folder / ("built" + spec["ext"])
-        if job.kind == "midi":
-            to_midi(Path(src), building, job.limit_seconds)
-        else:
-            convert_to(Path(src), building, job.kind, job.quality, info["title"],
-                       info.get("channel") or "", job.limit_seconds)
-        check_it_is_real(building, job.kind, job.limit_seconds or job.seconds)
+        def build_from(source):
+            building.unlink(missing_ok=True)
+            if job.kind == "midi":
+                to_midi(Path(source), building, job.limit_seconds)
+            else:
+                convert_to(Path(source), building, job.kind, job.quality, info["title"],
+                           info.get("channel") or "", job.limit_seconds)
+            check_it_is_real(building, job.kind, job.limit_seconds or job.seconds)
+
+        try:
+            build_from(src)
+        except RuntimeError as e:
+            # Only part of the recording was fetched, and the sums came up a little short. Rare,
+            # because the margin is generous, but a track that stops early is not something to
+            # hand over: fetch the whole thing and do it properly.
+            if not (trimmed_early and "cut short" in str(e)):
+                raise
+            job.stage = "Needed more of it than expected, fetching the rest"
+            forget_kept(vid)
+            src = sources.download_youtube_audio(vid, folder, on_progress=progress,
+                                                 cancel=lambda: job.cancelled,
+                                                 seconds=job.limit_seconds, whole_file=True)
+            src = keep_source(vid, src, job.seconds)
+            build_from(src)
         dest = put_in_place(building, dest)
 
         if job.to_drive:
