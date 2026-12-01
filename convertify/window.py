@@ -13,7 +13,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parent / "shared"))
 
 import objc  # noqa: E402
 from AppKit import (NSApplication, NSApplicationActivationPolicyRegular, NSBackingStoreBuffered,  # noqa: E402
@@ -36,6 +35,26 @@ def port_in_use(port):
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(0.3)
         return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+# The usual door, and a couple of spares. 8765 and its spares are deliberately absent: those
+# are Midify's, and the two apps have no business taking each other's.
+PORTS = (8766, 8776, 8786, 8796)
+
+
+def pick_a_port():
+    """Where to run, or find, the engine. A port is not ours to assume: one held by anything
+    else used to stop the app opening at all."""
+    asked = os.environ.get("CONVERTIFY_PORT")
+    if asked:
+        return int(asked)
+    for port in PORTS:
+        if ours_is_running(port):
+            return port
+    for port in PORTS:
+        if not port_in_use(port):
+            return port
+    return PORTS[0]
 
 
 def ours_is_running(port):
@@ -90,7 +109,10 @@ def build_menu(app):
 
 
 def main():
+    global PORT
     taken_by_someone_else = False
+    PORT = pick_a_port()
+    os.environ["CONVERTIFY_PORT"] = str(PORT)              # the engine reads it from here
     if ours_is_running(PORT):
         print(f"{TITLE} is already open.")
     elif port_in_use(PORT):
@@ -135,14 +157,20 @@ def main():
     def show_when_ready():
         if taken_by_someone_else:
             from PyObjCTools import AppHelper
-            import json as _json
-            said = _json.dumps(
-                f"Another program on this Mac is using port {PORT}, which is the one Convertify "
-                f"needs. Quit it and open Convertify again.")
-            AppHelper.callAfter(
-                web.evaluateJavaScript_completionHandler_,
-                "document.body.style.cssText='font:15px -apple-system;padding:44px;"
-                "color:#e8f3ea;background:#0c1310';document.body.textContent=" + said, None)
+            import html as _html
+            # A whole page, not JavaScript poked into whatever is showing. The page loads
+            # asynchronously, so a script can run before there is anything to change, do
+            # nothing, and leave the window sitting there with the reason never shown.
+            said = _html.escape(
+                f"Another program on this Mac is using port {PORT}, which is the one "
+                f"Convertify needs. Quit it and open Convertify again.")
+            page = ('<!doctype html><meta charset="utf-8"><body style="margin:0;'
+                    'background:#0c1310;color:#e8f3ea;font:15px/1.6 -apple-system,system-ui,'
+                    'sans-serif"><div style="padding:46px;max-width:30em">'
+                    '<h1 style="font-size:30px;margin:0 0 12px;letter-spacing:-.03em">'
+                    'Convertify<span style="color:#5fd79b">.</span></h1>'
+                    f'<p style="color:#f28b7d;margin:0">{said}</p></div></body>')
+            AppHelper.callAfter(web.loadHTMLString_baseURL_, page, None)
             return
         for _ in range(120):
             if ours_is_running(PORT):

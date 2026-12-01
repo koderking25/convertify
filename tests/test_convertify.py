@@ -19,7 +19,7 @@ PLAY = Path(tempfile.mkdtemp(prefix="convertify-"))
 os.environ.update(CONVERTIFY_SAVE=str(PLAY / "out"), CONVERTIFY_WORK=str(PLAY / "work"),
                   CONVERTIFY_STATE=str(PLAY / "state"))
 sys.path.insert(0, str(ROOT / "convertify"))
-sys.path.insert(0, str(ROOT / "shared"))
+sys.path.insert(0, str(ROOT / "convertify"))
 
 import engine  # noqa: E402
 

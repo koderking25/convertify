@@ -20,7 +20,7 @@ PLAY = Path(tempfile.mkdtemp(prefix="update-timing-"))
 os.environ["CLAVINOVA_STATE"] = str(PLAY / "state")
 # Its own cache file and a made up address, so nothing here can touch the real one.
 os.environ["CLAVINOVA_UPDATE_API"] = "https://example.invalid/release.json"
-sys.path.insert(0, str(ROOT / "shared"))
+sys.path.insert(0, str(ROOT / "convertify"))
 import updater  # noqa: E402
 
 passed, failed = [], []

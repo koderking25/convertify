@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "mac" / "build"
 NAME = "Convertify"
-VERSION = "1.4.4"
+VERSION = "1.4.5"
 BUNDLE_ID = "com.koderking25.convertify"
 APP = OUT / f"{NAME}.app"
 # updater.py belongs here too: without it the app imported nothing for updates and every check
@@ -107,12 +107,11 @@ def main():
     res = APP / "Contents" / "Resources"
     macos.mkdir(parents=True)
     (res / "convertify").mkdir(parents=True)
-    (res / "shared").mkdir(parents=True)
 
     for name in ("engine.py", "window.py", "page.html"):
         shutil.copy2(ROOT / "convertify" / name, res / "convertify" / name)
     for name in SHARED:
-        shutil.copy2(ROOT / "shared" / name, res / "shared" / name)
+        shutil.copy2(ROOT / "convertify" / name, res / "convertify" / name)
     # window.py looks for the shared parts beside it, as it does in the repo
     (res / "convertify" / "__init__.py").write_text("")
     (res / "requirements.txt").write_text(REQUIREMENTS)
@@ -161,7 +160,7 @@ def main():
 
     # Check the bundle can import everything it needs, before it is signed and shipped.
     missing = [m for m in ("sources", "downloader", "usb", "platform_bits", "updater")
-               if not (res / "shared" / f"{m}.py").exists()]
+               if not (res / "convertify" / f"{m}.py").exists()]
     if missing:
         print(f"  these would be missing at runtime: {', '.join(missing)}")
         return 1

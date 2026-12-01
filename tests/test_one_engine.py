@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "convertify"))
-sys.path.insert(0, str(ROOT / "shared"))
+sys.path.insert(0, str(ROOT / "convertify"))
 
 
 def serve(reply):
@@ -40,11 +40,12 @@ def window():
     import importlib.util
     src = (ROOT / "convertify" / "window.py").read_text()
     wanted = []
-    for block in ("def port_in_use", "def ours_is_running"):
+    for block in ("def port_in_use", "def ours_is_running", "def pick_a_port"):
         start = src.index(block)
         end = src.index("\n\n\n", start)
         wanted.append(src[start:end])
-    ns = {"socket": __import__("socket")}
+    ns = {"socket": __import__("socket"), "os": __import__("os"),
+          "PORTS": (8766, 8776, 8786, 8796)}
     exec("\n\n".join(wanted), ns)                           # noqa: S102
     return ns
 
@@ -98,6 +99,48 @@ class ItIsOnlyOursThatCounts(unittest.TestCase):
         src = (ROOT / "convertify" / "window.py").read_text()
         self.assertIn("taken_by_someone_else", src)
         self.assertIn("is using port", src, "it should say which port and why")
+
+
+class TheExplanationActuallyAppears(unittest.TestCase):
+    def test_it_loads_a_page_rather_than_editing_one(self):
+        src = (ROOT / "convertify" / "window.py").read_text()
+        spot = src[src.index("taken_by_someone_else:"):]
+        spot = spot[:spot.index("return")]
+        self.assertIn("loadHTMLString", spot)
+        self.assertNotIn("evaluateJavaScript", spot,
+                         "editing a page that may not be there yet can silently do nothing")
+
+
+class ItFindsADoor(unittest.TestCase):
+    def setUp(self):
+        self.w = window()
+        __import__("os").environ.pop("CONVERTIFY_PORT", None)
+
+    def test_the_usual_port_is_the_first_choice(self):
+        self.w["ours_is_running"] = lambda p: False
+        self.w["port_in_use"] = lambda p: False
+        self.assertEqual(self.w["pick_a_port"](), 8766)
+
+    def test_a_squatter_moves_it_along_rather_than_stopping_it(self):
+        self.w["ours_is_running"] = lambda p: False
+        self.w["port_in_use"] = lambda p: p == 8766
+        self.assertEqual(self.w["pick_a_port"](), 8776)
+
+    def test_our_own_engine_is_joined_wherever_it_is(self):
+        self.w["ours_is_running"] = lambda p: p == 8786
+        self.w["port_in_use"] = lambda p: True
+        self.assertEqual(self.w["pick_a_port"](), 8786)
+
+    def test_the_other_apps_ports_are_left_alone(self):
+        # The list it will actually try, not every number that appears in the file: an earlier
+        # version of this read the comment explaining the rule and failed on it.
+        import ast
+        import re
+        src = (ROOT / "convertify" / "window.py").read_text()
+        listed = ast.literal_eval(re.search(r"^PORTS = (\([^)]*\))", src, re.M).group(1))
+        for theirs in (8765, 8775, 8785, 8795):
+            self.assertNotIn(theirs, listed, "that one belongs to the other app")
+        self.assertEqual(listed[0], 8766, "its own usual door comes first")
 
 
 if __name__ == "__main__":

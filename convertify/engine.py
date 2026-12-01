@@ -22,7 +22,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "shared"))        # the parts shared with Midify
 
 # Point the shared parts at Convertify's own folder before they are imported. They fall back to a
 # "state" folder beside their own code, which inside an app bundle means writing into the bundle:

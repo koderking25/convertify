@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "convertify"))
-sys.path.insert(0, str(ROOT / "shared"))
+sys.path.insert(0, str(ROOT / "convertify"))
 for v in ("CLAVINOVA_STATE", "CONVERTIFY_STATE", "CONVERTIFY_WORK", "CONVERTIFY_SAVE"):
     os.environ[v] = tempfile.mkdtemp()
 

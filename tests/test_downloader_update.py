@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PLAY = Path(tempfile.mkdtemp(prefix="dl-update-"))
 os.environ["CLAVINOVA_STATE"] = str(PLAY / "state")
-sys.path.insert(0, str(ROOT / "shared"))
+sys.path.insert(0, str(ROOT / "convertify"))
 import downloader  # noqa: E402
 
 passed, failed = [], []

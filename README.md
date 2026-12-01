@@ -46,13 +46,18 @@ rather than trusting that the code meant well.
 
 ## What lives where
 
-    convertify/     the engine, the window, and the page
-    shared/         the parts Midify also has: the downloader, the updater, flash drives
+    convertify/     all of the app: engine, window, page, downloader, updater, flash drives
     mac/            building the app and drawing its icon
+    daw/            a Reaper script that puts a finished file straight on a track
+    plugin/         the same window as an AU and a VST3
+    docs/           the website
     tests/
 
-`shared/` started as copies of Midify's own files. They are Convertify's now: a fix made here
-does not reach Midify, and the other way round, so anything important needs doing in both.
+There used to be a `shared/` folder here, holding five files that began as copies of Midify's,
+because the two apps were one repository once. They are in `convertify/` now with everything
+else, because that is what they are: **Convertify's files, synchronised with nothing.** A change
+here is not carried across and a change there is not carried back. If the same bug turns up in
+both, it gets fixed in both, the same as it would in any two unrelated projects.
 
 ## Updates
 

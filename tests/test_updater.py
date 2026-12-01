@@ -19,7 +19,7 @@ import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO / "shared"))
+sys.path.insert(0, str(REPO / "convertify"))
 import updater as U  # noqa: E402
 
 WORK = Path(tempfile.mkdtemp(prefix="updater-tests-"))
@@ -277,9 +277,9 @@ check("the app itself is untouched by staging", version_of(fake) == "1.2.9")
 
 print("15. A test release never touches the real app's memory of updates")
 probe = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import updater as u; print(u.CACHE.name, u.DOWNLOADS.name)",
-                        str(REPO / "shared")], capture_output=True, text=True, env=dict(os.environ, CLAVINOVA_UPDATE_API="file:///x/release.json"))
+                        str(REPO / "convertify")], capture_output=True, text=True, env=dict(os.environ, CLAVINOVA_UPDATE_API="file:///x/release.json"))
 normal = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import updater as u; print(u.CACHE.name, u.DOWNLOADS.name)",
-                         str(REPO / "shared")], capture_output=True, text=True, env={k: v for k, v in os.environ.items() if k != "CLAVINOVA_UPDATE_API"})
+                         str(REPO / "convertify")], capture_output=True, text=True, env={k: v for k, v in os.environ.items() if k != "CLAVINOVA_UPDATE_API"})
 check("with a test release it uses its own files", probe.stdout.split() == ["update-test.json", "updates-test"], probe.stdout.strip() or probe.stderr[-200:])
 check("a normal launch uses the real ones", normal.stdout.split() == ["update.json", "updates"], normal.stdout.strip())
 
