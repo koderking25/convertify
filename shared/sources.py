@@ -13,7 +13,33 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-import yt_dlp
+
+
+class _WhenNeeded:
+    """A module that is not imported until something is actually asked of it.
+
+    yt_dlp costs about 400 ms to import and is wanted only when something is searched for or
+    downloaded. Paying that on every launch, before a page that cannot use it has even been
+    shown, was a quarter of the wait. Attribute lookup here behaves like the module, so every
+    `yt_dlp.something` below is unchanged, and a test can still put its own stand-in on it."""
+
+    def __init__(self, name):
+        object.__setattr__(self, "_name", name)
+        object.__setattr__(self, "_module", None)
+
+    def _real(self):
+        module = object.__getattribute__(self, "_module")
+        if module is None:
+            import importlib
+            module = importlib.import_module(object.__getattribute__(self, "_name"))
+            object.__setattr__(self, "_module", module)
+        return module
+
+    def __getattr__(self, attr):            # only reached when it is not already set here
+        return getattr(self._real(), attr)
+
+
+yt_dlp = _WhenNeeded("yt_dlp")
 
 import os
 
@@ -321,6 +347,22 @@ STALL_AFTER = 45
 SOCKET_PATIENCE = 60
 
 
+def _takes_two(fn):
+    """Whether a progress callback will accept the detail as well as the fraction."""
+    if fn is None:
+        return False
+    try:
+        import inspect
+        sig = inspect.signature(fn)
+        if any(p.kind is p.VAR_POSITIONAL for p in sig.parameters.values()):
+            return True
+        takes = [p for p in sig.parameters.values()
+                 if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+        return len(takes) >= 2
+    except (TypeError, ValueError):
+        return False
+
+
 def _now():
     """The clock, named so a test can move it without touching time.time for everything else.
 
@@ -379,6 +421,9 @@ def download_youtube_audio(video_id, dest_dir, on_progress=None, cancel=None, se
         except Exception:                                  # noqa: BLE001
             total_seconds = None
     cap = {"bytes": None}
+    # Asked once, before anything is downloaded. Probing with a TypeError per tick meant a real
+    # TypeError raised inside the callback was indistinguishable from it not taking the argument.
+    wants_detail = _takes_two(on_progress)
 
     moved = {"bytes": 0, "at": _now(), "speed": 0.0, "eta": None, "total": 0}
 
@@ -411,9 +456,9 @@ def download_youtube_audio(video_id, dest_dir, on_progress=None, cancel=None, se
             total = moved["total"]
 
         if on_progress and total:
-            try:
+            if wants_detail:
                 on_progress(min(1.0, got / total), dict(moved))
-            except TypeError:
+            else:
                 on_progress(min(1.0, got / total))          # callers that only want the fraction
 
     def options(at_once, patience):
