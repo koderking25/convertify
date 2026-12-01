@@ -38,6 +38,22 @@ def port_in_use(port):
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+def ours_is_running(port):
+    """Is Convertify's own engine on that port, as opposed to anything at all being on it?
+
+    Ports get taken. Treating "something answered" as "we must already be open" means starting
+    no engine and then showing whatever that something serves, inside a window with Convertify's
+    name on it. Midify had exactly this, and would have opened onto an unrelated project's page."""
+    import json
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=2) as answer:
+            body = json.loads(answer.read(100_000))
+    except Exception:                                      # noqa: BLE001
+        return False
+    return isinstance(body, dict) and "formats" in body and "qualities" in body
+
+
 def serve_in_background():
     """Start the engine, and keep it alive if it falls over."""
     import engine
@@ -74,8 +90,11 @@ def build_menu(app):
 
 
 def main():
-    if port_in_use(PORT):
+    taken_by_someone_else = False
+    if ours_is_running(PORT):
         print(f"{TITLE} is already open.")
+    elif port_in_use(PORT):
+        taken_by_someone_else = True
     else:
         threading.Thread(target=serve_in_background, daemon=True).start()
 
@@ -114,8 +133,19 @@ def main():
     app.activateIgnoringOtherApps_(True)
 
     def show_when_ready():
+        if taken_by_someone_else:
+            from PyObjCTools import AppHelper
+            import json as _json
+            said = _json.dumps(
+                f"Another program on this Mac is using port {PORT}, which is the one Convertify "
+                f"needs. Quit it and open Convertify again.")
+            AppHelper.callAfter(
+                web.evaluateJavaScript_completionHandler_,
+                "document.body.style.cssText='font:15px -apple-system;padding:44px;"
+                "color:#e8f3ea;background:#0c1310';document.body.textContent=" + said, None)
+            return
         for _ in range(120):
-            if port_in_use(PORT):
+            if ours_is_running(PORT):
                 break
             time.sleep(0.5)
         from PyObjCTools import AppHelper
