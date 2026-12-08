@@ -225,6 +225,52 @@
      sets display beats it, so .banner's display:flex made the update banner impossible to hide:
      banner.hidden = true set the property and the banner stayed on screen anyway. Midify has had
      this line from the start, which is why its banner always cleared and this one never did. */
+  /* the one that was chosen */
+  .chosen {
+    display: flex; gap: 13px; align-items: center; margin-top: 13px; padding: 11px 13px;
+    border: 1px solid var(--accent-2); border-radius: 14px;
+    background: linear-gradient(135deg, var(--accent-soft), var(--card));
+  }
+  .chosen img { width: 92px; height: 52px; object-fit: cover; border-radius: 9px; flex: none;
+                background: var(--line-soft); }
+  .chosen .t { font-weight: 700; overflow-wrap: anywhere; }
+  .spacer { flex: 1 1 auto; }
+  .gorow { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .btn-go {
+    font: inherit; font-weight: 800; font-size: 17px; padding: 16px 32px; border: 0;
+    border-radius: 15px; cursor: pointer; color: var(--accent-ink);
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    box-shadow: 0 6px 22px rgba(47,159,109,.34);
+    transition: transform var(--quick), box-shadow var(--quick), filter var(--quick);
+  }
+  .btn-go:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 11px 30px rgba(47,159,109,.44); }
+  .btn-go:active:not(:disabled) { transform: translateY(0) scale(.98); }
+  .btn-go:disabled { filter: grayscale(.75) brightness(.8); cursor: default; box-shadow: none; }
+
+  /* picking a section out of the recording */
+  .scrub { position: relative; height: 54px; user-select: none; touch-action: none; }
+  .scrub-track {
+    position: absolute; left: 0; right: 0; top: 19px; height: 16px; border-radius: 8px;
+    background: var(--bg-2); border: 1px solid var(--line);
+  }
+  .scrub-chosen {
+    position: absolute; top: 19px; height: 16px; border-radius: 8px;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    box-shadow: 0 2px 10px rgba(47,159,109,.3);
+  }
+  .grip {
+    position: absolute; top: 11px; width: 18px; height: 32px; margin-left: -9px; padding: 0;
+    border-radius: 7px; border: 2px solid var(--card); cursor: ew-resize;
+    background: var(--accent); box-shadow: 0 2px 8px rgba(0,0,0,.28);
+    transition: transform var(--quick), background var(--quick);
+  }
+  .grip:hover, .grip:focus-visible { transform: scale(1.14); background: var(--accent-2); }
+  .scrub-end {
+    position: absolute; top: 40px; font-size: 12px; color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .scrub-end.right { right: 0; }
+
   [hidden] { display: none !important; }
 
   @media (max-width: 560px) {
@@ -264,6 +310,15 @@
     </div>
     <p class="hint" id="search-hint">Links of every shape work: watch, youtu.be, Shorts, music, even with a playlist stuck on the end.</p>
     <div class="results" id="results" style="margin-top:13px"></div>
+
+    <div class="chosen" id="chosen" hidden>
+      <img id="chosen-art" alt="">
+      <div class="grow">
+        <div class="t" id="chosen-title"></div>
+        <div class="meta" id="chosen-meta"></div>
+      </div>
+      <button class="small ghost" id="chosen-change">Pick another 🔄</button>
+    </div>
   </section>
 
   <section class="card">
@@ -278,30 +333,86 @@
           <option value="128">128 kbps, tiny</option>
         </select>
       </label>
-      <label class="inline nowrap"><input type="checkbox" id="limit-on"> <span>Only the first</span>
-        <input type="text" id="limit-mins" value="5" list="mins" inputmode="numeric" style="width:4.2em"
-               aria-label="How many minutes"> <span>minutes ✂️</span></label>
-      <datalist id="mins"><option value="1"></option><option value="2"></option><option value="3"></option>
-        <option value="5"></option><option value="10"></option><option value="15"></option>
-        <option value="20"></option><option value="30"></option><option value="45"></option>
-        <option value="60"></option></datalist>
     </div>
     <p class="hint" id="kind-hint"></p>
   </section>
 
+  <section class="card" id="piece-card">
+    <h2><span class="n">3</span> How much of it ✂️</h2>
+    <div class="kinds" id="how-much" role="radiogroup" aria-label="How much of it">
+      <button class="kind" id="all-of-it" aria-pressed="true">🎞️ All of it</button>
+      <button class="kind" id="just-a-bit" aria-pressed="false">✂️ Just a section</button>
+    </div>
+
+    <div id="section-picker" hidden style="margin-top:16px">
+      <div class="scrub" id="scrub">
+        <div class="scrub-track"></div>
+        <div class="scrub-chosen" id="scrub-chosen"></div>
+        <button class="grip" id="grip-a" aria-label="Where the section starts"></button>
+        <button class="grip" id="grip-b" aria-label="Where the section ends"></button>
+        <span class="scrub-end" id="scrub-left">0:00</span>
+        <span class="scrub-end right" id="scrub-right"></span>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <label class="inline nowrap">From
+          <input type="text" id="from-at" value="0:00" inputmode="numeric" style="width:6em"
+                 aria-label="Where the section starts"></label>
+        <label class="inline nowrap">to
+          <input type="text" id="to-at" value="0:30" inputmode="numeric" style="width:6em"
+                 aria-label="Where the section ends"></label>
+        <span class="badge" id="section-length">0:30</span>
+        <span class="spacer"></span>
+        <button class="small ghost" data-grab="30">30s</button>
+        <button class="small ghost" data-grab="60">1 min</button>
+        <button class="small ghost" data-grab="300">5 min</button>
+        <button class="small ghost" id="grab-chorus">Middle bit 🎯</button>
+      </div>
+      <p class="hint" id="section-hint">Type 2:45, or 1:02:30, or just a number of seconds. It eases
+        in and out so a piece taken from the middle does not start and stop mid-note. 🎚️</p>
+    </div>
+    <p class="hint" id="piece-hint" style="margin-top:12px"></p>
+  </section>
+
   <section class="card">
-    <h2><span class="n">3</span> Where it lands 📁</h2>
+    <h2><span class="n">4</span> Where it lands 📁</h2>
     <div class="row">
       <span class="meta" id="folder">Downloads</span>
       <button class="small" id="pick-folder">Choose a folder</button>
       <button class="small" id="open-folder">Open it</button>
     </div>
-    <div class="row" id="drive-row" style="margin-top:11px" hidden>
-      <label class="inline"><input type="checkbox" id="to-drive"> Also copy onto
-        <select id="drive" aria-label="Flash drive"></select> 🔌</label>
+
+    <div id="drive-area" style="margin-top:15px">
+      <div class="row" id="drive-row" hidden>
+        <label class="inline"><input type="checkbox" id="to-drive"> Also copy onto
+          <select id="drive" aria-label="Flash drive"></select></label>
+        <span class="badge" id="drive-space"></span>
+      </div>
+      <div id="drive-extras" hidden style="margin-top:11px">
+        <div class="row">
+          <label class="inline nowrap">In a folder called
+            <input type="text" id="drive-folder" placeholder="optional" style="width:9em"
+                   aria-label="Folder on the drive"></label>
+          <label class="inline"><input type="checkbox" id="eject-after"> Push it out when done 💨</label>
+          <label class="inline"><input type="checkbox" id="wait-for-drive"> Wait if it is unplugged ⏳</label>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button class="small" id="drive-remember">Always use this one ⭐</button>
+          <button class="small" id="drive-tidy">Tidy it 🧹</button>
+          <button class="small" id="drive-eject">Eject now 👋</button>
+          <span class="meta" id="drive-said"></span>
+        </div>
+      </div>
+      <p class="hint" id="drive-hint">Plug a flash drive in and it turns up here. Every copy is
+        checked byte for byte before it says it worked. 🔌</p>
     </div>
+
     <p class="hint">It opens the folder and picks your file out the moment it is done. No hunting. ✨</p>
   </section>
+
+  <div class="gorow">
+    <button class="btn-go" id="go" disabled>Convert it <span id="go-what">🎵</span></button>
+    <span class="meta" id="go-note">Find something first.</span>
+  </div>
 
   <section class="card" id="work-card" hidden>
     <h2>Working on it 🛠️</h2>
@@ -461,8 +572,7 @@ function paintKinds() {
           "Get Midify and this lights up on its own.";
         return;
       }
-      S.kind = key; store.set("kind", key); paintKinds();
-      if (S.results.length) paintResults(S.pasted);  // the Convert buttons wear the flavour's badge
+      S.kind = key; store.set("kind", key); paintKinds(); paintGo();
     };
     box.append(b);
   }
@@ -471,8 +581,9 @@ function paintKinds() {
   $("#kind-hint").textContent = S.kind === "midi"
     ? "🎹 Midify does the listening and writes the notes. Slowest of the lot, and the most fun."
     : `${label}.${fast ? " Nothing to re-encode, so this one is quick. ⚡" : ""}`;
-  $("#quality").disabled = ["wav", "flac", "midi"].includes(S.kind) ||
-    (S.kind === "m4a" && !$("#limit-on").checked);
+  // Quality means nothing for the formats that do not throw anything away, and nothing for a
+  // straight M4A copy either, since that is the file YouTube sent.
+  $("#quality").disabled = ["wav", "flac", "midi"].includes(S.kind) || S.kind === "m4a";
 }
 
 /* ---------- searching ---------- */
@@ -507,38 +618,157 @@ function paintResults(pasted) {
       `<div class="grow"><div class="t">${esc(v.title)}</div>
        <div class="meta">${esc(v.channel || "")}${mins ? " · " + mins : ""}</div></div>`;
     const go = document.createElement("button");
-    go.className = "primary small"; go.textContent = `Convert ${EMOJI[S.kind] || ""}`;
-    go.onclick = () => start(v.id ? `https://www.youtube.com/watch?v=${v.id}` : $("#q").value.trim(), go);
+    go.className = "primary small"; go.textContent = "Choose this ✓";
+    go.onclick = () => choose({
+      id: v.id, title: v.title, duration: v.duration, thumb: v.thumb, channel: v.channel,
+      link: v.id ? `https://www.youtube.com/watch?v=${v.id}` : $("#q").value.trim(),
+    });
     el.append(go);
     box.append(el);
   }
 }
 
-/* ---------- converting ---------- */
-const MOST_MINUTES = 60;
-function limitSeconds() {
-  if (!$("#limit-on").checked) return null;
-  const asked = parseInt(String($("#limit-mins").value).replace(/[^0-9]/g, ""), 10);
-  if (!Number.isFinite(asked)) return 5 * 60;
-  const used = Math.max(1, Math.min(MOST_MINUTES, asked));
-  // It used to quietly turn 30 into 15 and say nothing, so you got a quarter of an hour of a
-  // recording and no idea why.
-  if (used !== asked) {
-    say(`${asked} minutes is outside what this can take, so it is doing ${used}. ✂️`, true);
-    $("#limit-mins").value = String(used);
-  }
-  return used * 60;
+/* ---------- the one that was chosen, and which piece of it ---------- */
+S.pick = null;          // {id, title, duration, thumb, channel}
+S.whole = true;         // all of it, or a section
+S.from = 0; S.to = 30;  // the section, in seconds
+
+function clock(seconds) {
+  seconds = Math.max(0, Math.round(Number(seconds) || 0));
+  const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60), s = seconds % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
+           : `${m}:${String(s).padStart(2, "0")}`;
 }
+
+// "2:45", "1:02:30" and "165" all mean the same thing. Anything else means nothing, and says so
+// by giving back null rather than quietly becoming zero.
+function readClock(text) {
+  const t = String(text ?? "").trim();
+  if (!t) return null;
+  if (/^\d+(\.\d+)?$/.test(t)) return Number(t);
+  if (!/^\d{1,2}(:\d{1,2}){1,2}(\.\d+)?$/.test(t)) return null;
+  return t.split(":").reduce((all, part) => all * 60 + Number(part), 0);
+}
+
+function choose(video) {
+  S.pick = video;
+  S.whole = true;
+  S.from = 0;
+  S.to = Math.min(30, video.duration || 30);
+  $("#chosen").hidden = false;
+  $("#chosen-art").src = video.thumb || "";
+  $("#chosen-art").hidden = !video.thumb;
+  $("#chosen-title").textContent = video.title || video.id;
+  $("#chosen-meta").textContent =
+    [video.channel, video.duration ? clock(video.duration) + " long" : ""].filter(Boolean).join(" · ");
+  $("#results").innerHTML = "";
+  paintPiece();
+  paintGo();
+  showTheCard("piece-card");
+}
+
+function forget() {
+  S.pick = null;
+  $("#chosen").hidden = true;
+  paintGo();
+}
+
+function paintPiece() {
+  const has = !!S.pick, dur = (S.pick && S.pick.duration) || 0;
+  $("#all-of-it").setAttribute("aria-pressed", String(S.whole));
+  $("#just-a-bit").setAttribute("aria-pressed", String(!S.whole));
+  $("#just-a-bit").disabled = !has || !dur;
+  $("#section-picker").hidden = S.whole || !has;
+  $("#piece-hint").textContent = !has
+    ? "Choose something above and this wakes up."
+    : S.whole
+      ? (dur ? `The whole ${clock(dur)} of it. 🎞️` : "The whole thing. 🎞️")
+      : "";
+  if (S.whole || !dur) return;
+
+  S.from = Math.max(0, Math.min(S.from, dur - 1));
+  S.to = Math.max(S.from + 1, Math.min(S.to, dur));
+  const a = (S.from / dur) * 100, b = (S.to / dur) * 100;
+  $("#scrub-chosen").style.left = a + "%";
+  $("#scrub-chosen").style.width = (b - a) + "%";
+  $("#grip-a").style.left = a + "%";
+  $("#grip-b").style.left = b + "%";
+  $("#scrub-right").textContent = clock(dur);
+  if (document.activeElement !== $("#from-at")) $("#from-at").value = clock(S.from);
+  if (document.activeElement !== $("#to-at")) $("#to-at").value = clock(S.to);
+  $("#section-length").textContent = clock(S.to - S.from);
+}
+
+function paintGo() {
+  const ready = !!S.pick;
+  $("#go").disabled = !ready;
+  $("#go-what").textContent = EMOJI[S.kind] || "🎵";
+  $("#go-note").textContent = !ready ? "Find something first."
+    : S.whole ? "Ready. 🚀"
+    : `${clock(S.to - S.from)} of it, from ${clock(S.from)}. 🚀`;
+}
+
+function showTheCard(id) {
+  const card = document.getElementById(id);
+  if (!card) return;
+  card.scrollIntoView({ behavior: calm.matches ? "auto" : "smooth", block: "center" });
+}
+
+/* dragging the two grips */
+function dragging(grip, which) {
+  const move = (e) => {
+    const box = $("#scrub").getBoundingClientRect();
+    const x = (e.touches ? e.touches[0].clientX : e.clientX) - box.left;
+    const dur = (S.pick && S.pick.duration) || 0;
+    const at = Math.max(0, Math.min(1, x / box.width)) * dur;
+    if (which === "a") S.from = Math.min(at, S.to - 1);
+    else S.to = Math.max(at, S.from + 1);
+    paintPiece();
+    paintGo();
+  };
+  const stop = () => {
+    removeEventListener("pointermove", move);
+    removeEventListener("pointerup", stop);
+  };
+  grip.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    grip.setPointerCapture && grip.setPointerCapture(e.pointerId);
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", stop);
+  });
+  // and the keyboard, because a slider you can only drag is a slider some people cannot use
+  grip.addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? 10 : 1;
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      const by = e.key === "ArrowLeft" ? -step : step;
+      if (which === "a") S.from = Math.min(Math.max(0, S.from + by), S.to - 1);
+      else S.to = Math.max(S.to + by, S.from + 1);
+      paintPiece();
+      paintGo();
+    }
+  });
+}
+
+/* ---------- converting ---------- */
 
 async function start(link, button) {
   if (!link) return;
   const was = button ? button.textContent : "";
   if (button) { button.disabled = true; button.textContent = "Off we go…"; }
+  const section = (!S.whole && S.pick && S.pick.duration)
+    ? { start_seconds: Math.round(S.from), limit_seconds: Math.round(S.to - S.from) }
+    : { start_seconds: 0, limit_seconds: null };
+  const onDrive = $("#to-drive") && $("#to-drive").checked;
   try {
     await api("/api/convert", { method: "POST", json: {
-      link, quality: $("#quality").value, kind: S.kind, limit_seconds: limitSeconds(),
+      link, quality: $("#quality").value, kind: S.kind,
+      ...section,
       save_to: S.status && S.status.save_to,
-      to_drive: $("#to-drive") && $("#to-drive").checked ? $("#drive").value : null,
+      to_drive: onDrive ? $("#drive").value : null,
+      drive_folder: onDrive ? $("#drive-folder").value.trim() : "",
+      eject_after: onDrive && $("#eject-after").checked,
+      wait_for_drive: onDrive && $("#wait-for-drive").checked,
     } });
     $("#tagline").textContent = QUIPS[Math.floor(Math.random() * QUIPS.length)];
     await refresh();
@@ -783,6 +1013,124 @@ function showTab(name) {
 }
 
 /* ---------- the rest of the furniture ---------- */
+/* ---------- the big green button and the pieces around it ---------- */
+$("#go").onclick = () => {
+  if (!S.pick) return;
+  start(S.pick.link, $("#go"));
+};
+$("#chosen-change").onclick = () => { forget(); $("#q").focus(); };
+$("#all-of-it").onclick = () => { S.whole = true; paintPiece(); paintGo(); };
+$("#just-a-bit").onclick = () => {
+  S.whole = false;
+  const dur = (S.pick && S.pick.duration) || 0;
+  if (S.to <= S.from) { S.from = 0; S.to = Math.min(30, dur || 30); }
+  paintPiece(); paintGo();
+};
+dragging($("#grip-a"), "a");
+dragging($("#grip-b"), "b");
+
+for (const [box, which] of [["#from-at", "a"], ["#to-at", "b"]]) {
+  $(box).addEventListener("input", () => {
+    const dur = (S.pick && S.pick.duration) || 0;
+    const at = readClock($(box).value);
+    if (at === null || !dur) return;                 // mid-typing, or nothing chosen yet
+    if (which === "a") S.from = Math.max(0, Math.min(at, dur - 1));
+    else S.to = Math.max(1, Math.min(at, dur));
+    if (S.to <= S.from) { if (which === "a") S.to = Math.min(S.from + 1, dur); else S.from = Math.max(0, S.to - 1); }
+    paintPiece(); paintGo();
+  });
+  $(box).addEventListener("blur", () => {
+    if (readClock($(box).value) === null) say("That time did not make sense, so it was left alone. "
+      + "Try 2:45, or 1:02:30, or a number of seconds. ⏱️");
+    paintPiece();
+  });
+}
+
+for (const b of document.querySelectorAll("[data-grab]")) {
+  b.onclick = () => {
+    const want = Number(b.dataset.grab), dur = (S.pick && S.pick.duration) || 0;
+    if (!dur) return;
+    S.to = Math.min(dur, S.from + want);
+    if (S.to - S.from < 1) S.from = Math.max(0, S.to - want);
+    paintPiece(); paintGo();
+  };
+}
+$("#grab-chorus").onclick = () => {
+  // Not cleverness, just where the good bit usually is: a minute from a third of the way in.
+  const dur = (S.pick && S.pick.duration) || 0;
+  if (!dur) return;
+  S.from = Math.round(dur * 0.33);
+  S.to = Math.min(dur, S.from + Math.min(60, Math.max(20, dur * 0.2)));
+  paintPiece(); paintGo();
+};
+
+/* ---------- flash drives ---------- */
+function chosenDrive() { return $("#drive") ? $("#drive").value : ""; }
+
+function paintDrives(drives) {
+  const box = $("#drive"), row = $("#drive-row");
+  const usable = (drives || []).filter(d => d.writable);
+  row.hidden = !usable.length;
+  $("#drive-extras").hidden = !usable.length;
+  $("#drive-hint").textContent = usable.length
+    ? "Every copy is checked byte for byte before it says it worked, and the file keeps its own kind. 🔌"
+    : "Plug a flash drive in and it turns up here. 🔌";
+  if (!usable.length) return;
+  const had = box.value;
+  box.innerHTML = usable.map(d =>
+    `<option value="${esc(d.path)}">${esc(d.name)}${d.remembered ? " ⭐" : ""}</option>`).join("");
+  const wanted = had || (usable.find(d => d.remembered) || {}).path;
+  if (wanted && usable.some(d => d.path === wanted)) box.value = wanted;
+  const now = usable.find(d => d.path === box.value) || usable[0];
+  if (now) {
+    const free = now.free_bytes ? (now.free_bytes / 1e9).toFixed(1) + " GB free" : "";
+    const mess = now.clutter ? ` · ${now.clutter} Mac leftovers` : "";
+    $("#drive-space").textContent = free + mess;
+    $("#drive-space").hidden = !free && !mess;
+  }
+  if (S.status && S.status.drive_remembered && !$("#to-drive").checked
+      && usable.some(d => d.path === S.status.drive_remembered)) {
+    $("#to-drive").checked = true;                   // the one you said to always use
+    if (S.status.drive_folder_remembered) $("#drive-folder").value = S.status.drive_folder_remembered;
+  }
+}
+
+async function refreshDrives() {
+  try { paintDrives(await api("/api/drives")); } catch {}
+}
+refreshDrives();
+setInterval(refreshDrives, 5000);
+$("#drive").addEventListener("change", () => refreshDrives());
+
+function driveSaid(words) {
+  $("#drive-said").textContent = words;
+  setTimeout(() => { $("#drive-said").textContent = ""; }, 8000);
+}
+
+$("#drive-remember").onclick = async () => {
+  try {
+    await api("/api/drive/remember", { method: "POST",
+      json: { drive: chosenDrive(), folder: $("#drive-folder").value.trim() } });
+    driveSaid("Saved. This one is picked for you from now on. ⭐");
+    refreshDrives();
+  } catch (e) { driveSaid(e.message); }
+};
+$("#drive-tidy").onclick = async () => {
+  const b = $("#drive-tidy"); b.disabled = true;
+  try {
+    const r = await api("/api/drive/tidy", { method: "POST", json: { drive: chosenDrive() } });
+    driveSaid(r.said);
+    refreshDrives();
+  } catch (e) { driveSaid(e.message); } finally { b.disabled = false; }
+};
+$("#drive-eject").onclick = async () => {
+  try {
+    const r = await api("/api/drive/eject", { method: "POST", json: { drive: chosenDrive() } });
+    driveSaid(r.said);
+    refreshDrives();
+  } catch (e) { driveSaid(e.message); }
+};
+
 $("#tab-convert").onclick = () => showTab("convert");
 $("#tab-history").onclick = () => showTab("history");
 $("#hist-q").oninput = (e) => { S.histQuery = e.target.value; renderHistory(); };
@@ -791,7 +1139,6 @@ refreshHistory();
 
 $("#search").onclick = doSearch;
 $("#q").addEventListener("keydown", e => { if (e.key === "Enter") doSearch(); });
-$("#limit-on").addEventListener("change", paintKinds);
 $("#pick-folder").onclick = async () => {
   const r = await api("/api/choose-folder", { method: "POST" }).catch(() => null);
   if (r && r.folder) { S.status.save_to = r.folder; paintWhere(); }
@@ -851,12 +1198,9 @@ api("/api/status").then(s => {
   paintWhere();
   $("#dl-note").textContent = `Downloader ${s.downloader}`;
   $("#ver-note").textContent = `Convertify ${s.version}`;
-  const usable = (s.drives || []).filter(d => d.writable);
-  if (usable.length) {
-    $("#drive-row").hidden = false;
-    $("#drive").innerHTML = usable.map(d =>
-      `<option value="${esc(d.path)}">${esc(d.name)}</option>`).join("");
-  }
+  paintDrives(s.drives);                   // refreshDrives keeps it current from here on
+  paintPiece();
+  paintGo();
   paintUpdate(s.update);
 }).catch(() => {});
 refresh();

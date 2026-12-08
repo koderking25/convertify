@@ -14,6 +14,9 @@ NAME_LIMIT = 40          # keeps names readable on a piano's small screen
 
 
 def safe_filename(title, ext=".mid"):
+    """A name a drive and a piano will both accept. `ext` is what it ends in, and the caller
+    has to say: this file began life in an app that only ever wrote MIDI, and a default of
+    ".mid" quietly turned every MP3 copied to a drive into "Song.mid"."""
     s = unicodedata.normalize("NFKD", title or "").encode("ascii", "ignore").decode()
     s = re.sub(r"[^A-Za-z0-9 _()\-]+", " ", s)
     s = re.sub(r"\s+", " ", s).strip(" .-_")
@@ -124,13 +127,19 @@ def copy_to_drive(src, drive_path, filename=None, subfolder=""):
     if subfolder:
         folder = folder / safe_filename(subfolder, ext="")
         folder.mkdir(exist_ok=True)
-    name = safe_filename(Path(filename or src.name).stem)
+    # Whatever it really is. An MP3 copied to a drive used to arrive called "Song.mid", because
+    # the name was built with this module's MIDI-shaped default and the retry line said ".mid"
+    # outright. A piano then offered it as a song and could not play it.
+    wanted = Path(filename or src.name)
+    ending = wanted.suffix or src.suffix or ".mid"
+    name = safe_filename(wanted.stem, ext=ending)
     dest = folder / name
     n = 2
     while dest.exists():
         if dest.stat().st_size == size and dest.read_bytes() == src.read_bytes():
             return {"path": str(dest), "name": dest.name, "already_there": True}
-        dest = folder / (Path(name).stem[: NAME_LIMIT - 4] + f" {n}.mid")
+        stem = Path(name).stem[: NAME_LIMIT - len(ending) - 3]
+        dest = folder / f"{stem} {n}{ending}"
         n += 1
     tmp = folder / (".partial-" + dest.name)
     try:

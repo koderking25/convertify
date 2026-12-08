@@ -92,9 +92,13 @@ class Job:
     link: str
     quality: str = "320"
     kind: str = "mp3"                 # which of FORMATS
-    limit_seconds: float = None       # only the first part of a long one
+    limit_seconds: float = None       # how much of it to take
+    start_seconds: float = 0.0        # where in the recording to start taking it
     save_to: str = None               # where it goes, if not the usual place
     to_drive: str = None              # a flash drive to copy it onto as well
+    drive_folder: str = ""            # a folder on it to put the file in
+    eject_after: bool = False         # push it out safely once the copy is verified
+    wait_for_drive: bool = False      # if it is not plugged in, hold the file until it is
     title: str = ""
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:10])
     status: str = "queued"            # queued, downloading, converting, done, error, cancelled
@@ -110,8 +114,9 @@ class Job:
     def public(self):
         out = {k: getattr(self, k) for k in
                ("id", "link", "quality", "kind", "title", "status", "stage", "progress", "error",
-                "file", "seconds", "limit_seconds")}
+                "file", "seconds", "limit_seconds", "start_seconds")}
         out["drive_status"] = self.drive_status
+        out["to_drive"] = self.to_drive
         out["slow"] = self.slow
         out["folder"] = self.save_to or str(SAVE_TO)
         return out
@@ -139,20 +144,31 @@ def unique(folder, stem, suffix=".mp3"):
     return out
 
 
-def convert_to(source, dest, kind, quality, title, artist, limit_seconds=None):
+def convert_to(source, dest, kind, quality, title, artist, limit_seconds=None, start_seconds=0.0):
     """Turn what was downloaded into the format asked for, with its name and artist written in.
+
+    `start_seconds` and `limit_seconds` cut a section out: where to begin, and how much of it to
+    take. The seek goes before the input, which makes ffmpeg jump straight there instead of
+    decoding everything on the way, so taking two minutes out of the middle of an hour costs the
+    same as taking it off the front.
 
     The quick one is m4a: YouTube already sends m4a, so there is nothing to re-encode and the
     stream is copied as it is, which takes about a second however long the song is."""
     spec = FORMATS[kind]
+    start = max(0.0, float(start_seconds or 0))
+    seek = ["-ss", f"{start:.3f}"] if start else []
     cut = ["-t", str(float(limit_seconds))] if limit_seconds else []
-    fade = []
+
+    # A section lifted out of the middle starts and stops mid-note, so both ends are eased.
+    shapes = []
+    if start:
+        shapes.append("afade=t=in:st=0:d=1.2")
     if limit_seconds and float(limit_seconds) > 8:
-        # Three seconds of fade, so a shortened track does not stop mid-note.
-        fade = ["-af", f"afade=t=out:st={float(limit_seconds) - 3:.2f}:d=3"]
+        shapes.append(f"afade=t=out:st={float(limit_seconds) - 3:.2f}:d=3")
+    fade = ["-af", ",".join(shapes)] if shapes else []
     tags = ["-metadata", f"title={title}", "-metadata", f"artist={artist}"]
 
-    if kind == "m4a" and Path(source).suffix.lower() == ".m4a" and not fade:
+    if kind == "m4a" and Path(source).suffix.lower() == ".m4a" and not fade and not start:
         codec = ["-c", "copy", "-movflags", "+faststart"]
     elif kind == "m4a":
         codec = ["-c:a", aac_encoder(), "-b:a", QUALITIES.get(quality, "320k")]
@@ -168,8 +184,8 @@ def convert_to(source, dest, kind, quality, title, artist, limit_seconds=None):
         raise ValueError(f"Convertify cannot make a {kind} file.")
 
     def attempt(with_codec):
-        cmd = ([FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-                "-i", str(source), "-vn"] + cut + fade + with_codec + tags + [str(dest)])
+        cmd = ([FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
+               + seek + ["-i", str(source), "-vn"] + cut + fade + with_codec + tags + [str(dest)])
         return subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
 
     run = attempt(codec)
@@ -257,21 +273,38 @@ def tidy_kept():
                 shutil.rmtree(Path(e["path"]).parent, ignore_errors=True)
 
 
-def kept_source(video_id, limit_seconds):
-    """The audio for this video if it is still here and may be used for this request.
+def kept_source(video_id, needs_up_to):
+    """The audio for this video if it is still here and has enough of the recording in it.
 
-    A long recording is only allowed through when just part of it is being taken. A copy fetched
-    under that allowance must not become a way to convert the whole of something too long, so it
-    is only handed back when the new request would have been allowed to fetch it anyway."""
+    Two separate rules. A long recording is only allowed through when part of it is being taken,
+    so a copy fetched under that allowance must not become a way to convert the whole of
+    something too long. And since a download is stopped once it has enough for the part asked
+    for, what is held is often only the beginning: handing that to a job that needs more of the
+    recording produced a file that stopped early. Asking for five minutes of a long video and
+    then ten gave back a file with five minutes in it, and the ten minute job simply failed.
+
+    `needs_up_to` is how far into the recording this job has to reach, in seconds, or None for
+    all of it."""
     tidy_kept()
     with KEEP_LOCK:
         e = KEPT.get(video_id)
         if not e:
             return None
-        if not limit_seconds and e["seconds"] and e["seconds"] > sources.MAX_SONG_SECONDS:
+        if not needs_up_to and e["seconds"] and e["seconds"] > sources.MAX_SONG_SECONDS:
             return None
         p = Path(e["path"])
-        return p if p.exists() else None
+        if not p.exists():
+            return None
+        held = e.get("holds")
+        if held is None:
+            return None                                    # unknown: do not gamble on it
+        if needs_up_to is None:
+            # It wants the whole recording, so the copy has to be the whole recording.
+            if e["seconds"] and held + 1.0 < e["seconds"]:
+                return None
+        elif held + 0.5 < needs_up_to:
+            return None
+        return p
 
 
 def forget_kept(video_id):
@@ -295,8 +328,16 @@ def keep_source(video_id, src, seconds):
         held = home / Path(src).name
         if held.resolve() != Path(src).resolve():
             shutil.move(str(src), str(held))
+        try:
+            holds = audio_seconds(held)
+        except NotReadable:
+            holds = None                                   # unknown, so it will not be reused
         with KEEP_LOCK:
-            KEPT[video_id] = {"path": str(held), "when": time.time(), "seconds": seconds}
+            KEPT[video_id] = {"path": str(held), "when": time.time(), "seconds": seconds,
+                              # How much of the recording this copy actually contains, which is
+                              # not the same as how long the recording is once a download has
+                              # been stopped early.
+                              "holds": holds}
         tidy_kept()
         return held if held.exists() else Path(src)
     except Exception:                                      # noqa: BLE001
@@ -317,9 +358,12 @@ def check_it_is_real(path, kind, expected_seconds=None):
         if path.read_bytes()[:4] != b"MThd":
             raise RuntimeError("that is not a MIDI file")
         return
-    got = audio_seconds(path)
+    try:
+        got = audio_seconds(path)
+    except NotReadable as e:
+        raise RuntimeError(f"what came out is not playable audio: {e}")
     if got is None:
-        return                                             # cannot tell; size already says a lot
+        return                                             # no ffprobe to ask; size says a little
     if got < 0.5:
         raise RuntimeError(f"the audio came out {got:.1f}s long, which is nothing at all")
     if expected_seconds and got < min(expected_seconds, 30) * 0.5:
@@ -338,8 +382,17 @@ def ffprobe():
     return str(beside) if beside.exists() else (shutil.which("ffprobe") or "")
 
 
+class NotReadable(Exception):
+    """ffprobe was there, looked at the file, and would not read it as audio."""
+
+
 def audio_seconds(path):
-    """How long a file actually is, by asking ffprobe, or None if it will not say."""
+    """How long a file actually is, by asking ffprobe.
+
+    None means there was no ffprobe to ask. It does not mean the file is fine. When ffprobe is
+    there and refuses the file, that is an answer, and this raises: a 1 KB MP3 with no frames in
+    it used to pass every check because an unreadable answer was read as no answer, and the job
+    said Done over a file nothing can play."""
     probe = ffprobe()
     if not probe:
         return None
@@ -347,9 +400,16 @@ def audio_seconds(path):
         run = subprocess.run([probe, "-v", "error", "-show_entries", "format=duration",
                               "-of", "default=nw=1:nk=1", str(path)],
                              capture_output=True, text=True, timeout=60)
-        return float(run.stdout.strip()) if run.stdout.strip() else None
-    except Exception:                                      # noqa: BLE001
-        return None
+    except Exception as e:                                 # noqa: BLE001
+        return None                                        # the probe itself would not run
+    said = (run.stdout or "").strip()
+    if said:
+        try:
+            return float(said)
+        except ValueError:
+            pass
+    why = (run.stderr or "").strip().splitlines()
+    raise NotReadable(why[-1][:140] if why else "ffprobe would not read it")
 
 
 def put_in_place(built, dest):
@@ -370,6 +430,59 @@ def put_in_place(built, dest):
     return dest
 
 
+# How long to hold a finished file waiting for a drive to be plugged in.
+WAIT_FOR_DRIVE = 10 * 60
+
+
+def pretty_time(seconds):
+    """4:05, or 1:02:30 when it needs the hours."""
+    seconds = int(round(float(seconds or 0)))
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def put_on_the_drive(job, dest):
+    """Copy the finished file onto the drive, and say honestly what happened.
+
+    More than Midify does with a drive, because more of it matters here: the file keeps its own
+    extension, it can go in a folder of its own, the drive can be pushed out safely afterwards,
+    and a drive that is not plugged in yet can be waited for instead of being an error. The copy
+    itself is already checked byte for byte by usb.copy_to_drive."""
+    waited = 0
+    while True:
+        there = usb.resolve_drive(job.to_drive)
+        if there or not job.wait_for_drive or waited >= WAIT_FOR_DRIVE or job.cancelled:
+            break
+        left = (WAIT_FOR_DRIVE - waited) // 60
+        job.drive_status = f"Waiting for {Path(job.to_drive).name} to be plugged in ({left} min left)"
+        time.sleep(2)
+        waited += 2
+
+    if not usb.resolve_drive(job.to_drive):
+        job.drive_status = (f"{Path(job.to_drive).name} was not plugged in, so the file is only "
+                            f"in your folder. It is in History when you want to send it across.")
+        return
+
+    try:
+        sent = usb.copy_to_drive(dest, job.to_drive, subfolder=job.drive_folder or "")
+        where = Path(job.to_drive).name
+        if job.drive_folder:
+            where += f" / {job.drive_folder}"
+        job.drive_status = (f"Already on {where} as {sent['name']}" if sent.get("already_there")
+                            else f"Copied to {where} as {sent['name']}")
+    except Exception as e:                                 # noqa: BLE001
+        job.drive_status = f"Could not copy to the drive: {e}"
+        return
+
+    if job.eject_after:
+        try:
+            usb.eject(job.to_drive)
+            job.drive_status += ", and the drive was pushed out safely"
+        except Exception as e:                             # noqa: BLE001
+            job.drive_status += f", but it would not eject ({e})"
+
+
 def work_on(job):
     folder = WORK / job.id
     folder.mkdir(parents=True, exist_ok=True)
@@ -379,6 +492,21 @@ def work_on(job):
         info = sources.video_info(job.link)
         job.title = info["title"]
         job.seconds = info.get("duration")
+
+        # A section has to be inside the recording. Asking for two minutes from five minutes in,
+        # on something three and a half minutes long, had ffmpeg seek past the end and write a
+        # 1 KB file with no audio in it, which the job then called Done.
+        if job.start_seconds and job.seconds:
+            if job.start_seconds >= job.seconds:
+                raise ValueError(
+                    f"That section starts at {pretty_time(job.start_seconds)}, and the recording "
+                    f"is only {pretty_time(job.seconds)} long. Pick a start inside it.")
+            room = job.seconds - job.start_seconds
+            if job.limit_seconds and job.limit_seconds > room + 1:
+                # Not an error: take what is actually there.
+                job.limit_seconds = round(room, 2)
+                job.stage = (f"Only {pretty_time(room)} left from there, so that is what it will "
+                             f"take")
         job.stage = "Downloading"
 
         def progress(frac, how=None):
@@ -402,7 +530,10 @@ def work_on(job):
 
         vid = sources.youtube_id(job.link)
         trimmed_early = False
-        already = kept_source(vid, job.limit_seconds)
+        # How far in it has to reach: the end of the section, not its length. Taking two minutes
+        # from twenty minutes in means fetching twenty two minutes and keeping two.
+        needs_up_to = (job.start_seconds + job.limit_seconds) if job.limit_seconds else None
+        already = kept_source(vid, needs_up_to)
         if already:
             job.stage = "Already have the audio, straight to it"
             job.progress = 0.7
@@ -410,7 +541,7 @@ def work_on(job):
         else:
             src = sources.download_youtube_audio(vid, folder, on_progress=progress,
                                                  cancel=lambda: job.cancelled,
-                                                 seconds=job.limit_seconds)
+                                                 seconds=needs_up_to)
             src = keep_source(vid, src, job.seconds)
             trimmed_early = bool(job.limit_seconds)
         if job.cancelled:
@@ -432,10 +563,19 @@ def work_on(job):
         def build_from(source):
             building.unlink(missing_ok=True)
             if job.kind == "midi":
-                to_midi(Path(source), building, job.limit_seconds)
+                # The transcriber only knows how to take the first so many seconds, so a section
+                # from the middle is cut out here first and handed over as a whole file.
+                listen_to, length = Path(source), job.limit_seconds
+                if job.start_seconds:
+                    listen_to = folder / "section.wav"
+                    convert_to(Path(source), listen_to, "wav", job.quality, info["title"],
+                               info.get("channel") or "", job.limit_seconds, job.start_seconds)
+                    check_it_is_real(listen_to, "wav", job.limit_seconds)
+                    length = None
+                to_midi(listen_to, building, length)
             else:
                 convert_to(Path(source), building, job.kind, job.quality, info["title"],
-                           info.get("channel") or "", job.limit_seconds)
+                           info.get("channel") or "", job.limit_seconds, job.start_seconds)
             check_it_is_real(building, job.kind, job.limit_seconds or job.seconds)
 
         try:
@@ -450,18 +590,14 @@ def work_on(job):
             forget_kept(vid)
             src = sources.download_youtube_audio(vid, folder, on_progress=progress,
                                                  cancel=lambda: job.cancelled,
-                                                 seconds=job.limit_seconds, whole_file=True)
+                                                 seconds=needs_up_to, whole_file=True)
             src = keep_source(vid, src, job.seconds)
             build_from(src)
         dest = put_in_place(building, dest)
 
         if job.to_drive:
             job.stage, job.progress = "Copying to the flash drive", 0.95
-            try:
-                sent = usb.copy_to_drive(dest, job.to_drive)
-                job.drive_status = f"Copied to {Path(job.to_drive).name}"
-            except Exception as e:                         # noqa: BLE001
-                job.drive_status = f"Could not copy to the drive: {e}"
+            put_on_the_drive(job, dest)
 
         job.file, job.status, job.stage, job.progress = dest.name, "done", "Done", 1.0
         job.save_to = str(where)
@@ -507,8 +643,12 @@ class Ask(BaseModel):
     quality: str = "320"
     kind: str = "mp3"
     limit_seconds: float | None = None
+    start_seconds: float | None = 0
     save_to: str | None = None
     to_drive: str | None = None
+    drive_folder: str | None = ""
+    eject_after: bool | None = False
+    wait_for_drive: bool | None = False
 
 
 class Which(BaseModel):
@@ -543,6 +683,8 @@ def status():
         pass
     return {"save_to": remembered() or str(SAVE_TO), "downloader": downloader.installed_version(),
             "qualities": list(QUALITIES), "drives": drives,
+            "drive_remembered": remembered_drive(),
+            "drive_folder_remembered": remembered_drive_folder(),
             "formats": {k: v["label"] for k, v in FORMATS.items()},
             "fast": [k for k, v in FORMATS.items() if v["fast"]],
             "midi_ready": bool(midify_python()[0]),
@@ -592,6 +734,19 @@ def convert(ask: Ask):
     if ask.limit_seconds and ask.limit_seconds > MOST_SECONDS:
         raise HTTPException(400, f"The longest piece it will take is "
                                  f"{MOST_SECONDS // 60} minutes.")
+    start = float(ask.start_seconds or 0)
+    if start < 0:
+        raise HTTPException(400, "A section cannot start before the beginning.")
+    if start and not ask.limit_seconds:
+        raise HTTPException(400, "Say how much of it you want as well as where to start.")
+    if start:
+        # Reaching the far end of a long recording means fetching everything up to it, so the
+        # end point is checked against what the downloader will take on.
+        reaches = start + float(ask.limit_seconds)
+        if reaches > sources.LONGEST_TO_FETCH:
+            raise HTTPException(400, f"That section ends "
+                                     f"{reaches / 3600:.1f} hours in, which is further than "
+                                     f"this will go.")
     if ask.save_to:
         folder = Path(ask.save_to).expanduser()
         if not folder.is_dir():
@@ -602,8 +757,10 @@ def convert(ask: Ask):
     if ask.save_to:
         remember(ask.save_to)
     job = Job(link=ask.link.strip(), quality=ask.quality, kind=ask.kind,
-              limit_seconds=ask.limit_seconds, save_to=ask.save_to or remembered(),
-              to_drive=ask.to_drive)
+              limit_seconds=ask.limit_seconds, start_seconds=start,
+              save_to=ask.save_to or remembered(), to_drive=ask.to_drive,
+              drive_folder=(ask.drive_folder or "").strip(),
+              eject_after=bool(ask.eject_after), wait_for_drive=bool(ask.wait_for_drive))
     with LOCK:
         JOBS[job.id] = job
         ORDER.append(job.id)
@@ -748,6 +905,88 @@ def forget(ask: Forget):
         rows = [] if ask.all else [r for r in rows if r.get("id") != ask.id]
         write_history(rows)
     return {"ok": True, "left": len(rows)}
+
+
+class DriveJob(BaseModel):
+    drive: str
+    folder: str | None = ""
+
+
+@app.get("/api/drives")
+def drives_now():
+    """What is plugged in, with enough detail to decide anything about it."""
+    out = []
+    try:
+        for d in usb.list_drives():
+            clutter = []
+            try:
+                clutter = usb.mac_clutter(d["path"])
+            except Exception:                              # noqa: BLE001
+                pass
+            out.append({**d, "clutter": len(clutter),
+                        "remembered": str(d["path"]) == remembered_drive()})
+    except Exception:                                      # noqa: BLE001
+        pass
+    return out
+
+
+@app.post("/api/drive/remember")
+def drive_remember(ask: DriveJob):
+    """Keep using this one. It is picked again by itself next time it is plugged in."""
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        (STATE / "drive.txt").write_text(f"{ask.drive}\n{(ask.folder or '').strip()}")
+    except Exception as e:                                 # noqa: BLE001
+        raise HTTPException(400, f"Could not remember that drive: {e}")
+    return {"ok": True}
+
+
+@app.post("/api/drive/tidy")
+def drive_tidy(ask: DriveJob):
+    """Take the Mac's leftovers off it.
+
+    macOS scatters ._ files, .DS_Store and Spotlight folders over a drive, and a piano lists
+    some of them as songs it cannot play. This is the one piece of Midify's drive handling
+    Convertify never used, and it is just as useful here."""
+    if not usb.resolve_drive(ask.drive):
+        raise HTTPException(400, "That drive is not plugged in.")
+    try:
+        found = usb.mac_clutter(ask.drive)
+        if not found:
+            return {"removed": 0, "said": "Nothing to tidy: that drive is already clean. ✨"}
+        usb.tidy_drive(ask.drive, dry_run=False)
+        left = usb.mac_clutter(ask.drive)
+        gone = len(found) - len(left)
+        return {"removed": gone,
+                "said": f"Cleared {gone} of the Mac's leftovers off {Path(ask.drive).name}. 🧹"}
+    except Exception as e:                                 # noqa: BLE001
+        raise HTTPException(400, f"Could not tidy that drive: {e}")
+
+
+@app.post("/api/drive/eject")
+def drive_eject(ask: DriveJob):
+    if not usb.resolve_drive(ask.drive):
+        return {"ok": True, "said": "It is already unplugged."}
+    try:
+        usb.eject(ask.drive)
+    except Exception as e:                                 # noqa: BLE001
+        raise HTTPException(400, f"Could not eject that drive: {e}. Close anything using it.")
+    return {"ok": True, "said": f"{Path(ask.drive).name} can be unplugged safely now. 👋"}
+
+
+def remembered_drive():
+    try:
+        return (STATE / "drive.txt").read_text().splitlines()[0].strip() or None
+    except Exception:                                      # noqa: BLE001
+        return None
+
+
+def remembered_drive_folder():
+    try:
+        lines = (STATE / "drive.txt").read_text().splitlines()
+        return lines[1].strip() if len(lines) > 1 else ""
+    except Exception:                                      # noqa: BLE001
+        return ""
 
 
 @app.post("/api/open-folder")

@@ -279,8 +279,14 @@ def main():
         engine.KEPT[vid]["seconds"] = engine.sources.MAX_SONG_SECONDS + 600
     check("a long one held back for a trim is not reused whole",
           engine.kept_source(vid, None) is None)
-    check("but it is still there for another trim",
-          engine.kept_source(vid, 300) is not None)
+    # It is also only reused for a job that fits inside what it actually contains. A download
+    # stopped once it had enough leaves the beginning and nothing else, and handing that to a
+    # job that needs more of the recording produced a file that stopped early.
+    holds = engine.KEPT[vid].get("holds") or 0
+    check("and only reused for a piece that fits inside what it holds",
+          engine.kept_source(vid, max(1, holds - 1)) is not None, f"holds {holds:.1f}s")
+    check("not for one that needs more of the recording than it has",
+          engine.kept_source(vid, holds + 120) is None)
 
     # Stale copies go, so the disk does not fill up with videos nobody asked for again.
     with engine.KEEP_LOCK:
