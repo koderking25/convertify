@@ -104,6 +104,56 @@ class ASectionComesFromTheRightPlace(unittest.TestCase):
 
 
 @unittest.skipUnless(FFMPEG, "no ffmpeg to test with")
+@unittest.skipUnless(FFMPEG, "no ffmpeg to test with")
+class AsShortAsASecond(unittest.TestCase):
+    """A second is a reasonable thing to want: a sample, a drum hit, one chord.
+
+    The scrubber would let you pick two seconds and the conversion then refused it, because the
+    engine carried a thirty second floor from Midify, where there is no point handing a
+    transcriber less than that. Audio has no such need.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.source = rising_tone(30)
+
+    def cut(self, start, length):
+        out = Path(tempfile.mkdtemp()) / "bit.mp3"
+        engine.convert_to(self.source, out, "mp3", "192", "T", "A",
+                          limit_seconds=length, start_seconds=start)
+        return out
+
+    def test_one_second_comes_out_one_second(self):
+        self.assertAlmostEqual(engine.audio_seconds(self.cut(10, 1)), 1.0, delta=0.15)
+
+    def test_and_two_and_five(self):
+        for length in (2, 5):
+            with self.subTest(length=length):
+                self.assertAlmostEqual(engine.audio_seconds(self.cut(10, length)),
+                                       length, delta=0.15)
+
+    def test_a_short_clip_is_not_mostly_fade(self):
+        # A fixed three second fade on a two second clip leaves no clip. Each end gets at most
+        # a sixth of what was taken, so the middle of a two second piece is still at full level.
+        import array
+        clip = self.cut(10, 2)
+        raw = Path(tempfile.mkdtemp()) / "x.f32"
+        subprocess.run([FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                        "-i", str(clip), "-ac", "1", "-ar", "22050", "-f", "f32le", str(raw)],
+                       check=True)
+        a = array.array("f")
+        a.frombytes(raw.read_bytes())
+        third = len(a) // 3
+        middle = (sum(x * x for x in a[third:2 * third]) / max(1, third)) ** 0.5
+        edge = (sum(x * x for x in a[:third // 4]) / max(1, third // 4)) ** 0.5
+        self.assertGreater(middle, edge * 1.3, "the middle of the clip should be at full level")
+
+    def test_the_whole_thing_is_still_the_default(self):
+        out = Path(tempfile.mkdtemp()) / "all.mp3"
+        engine.convert_to(self.source, out, "mp3", "192", "T", "A")
+        self.assertAlmostEqual(engine.audio_seconds(out), 30, delta=0.3)
+
+
 class ABrokenFileIsNotDone(unittest.TestCase):
     def test_a_file_ffprobe_will_not_read_is_a_failure_not_a_shrug(self):
         # What a seek past the end of a recording produced: 1251 bytes, no frames, called Done.

@@ -160,11 +160,15 @@ def convert_to(source, dest, kind, quality, title, artist, limit_seconds=None, s
     cut = ["-t", str(float(limit_seconds))] if limit_seconds else []
 
     # A section lifted out of the middle starts and stops mid-note, so both ends are eased.
+    # Eased in proportion to the piece. A fixed three second fade on a two second clip is all
+    # fade and no clip, so each end gets at most a sixth of what was taken.
     shapes = []
+    length = float(limit_seconds) if limit_seconds else None
     if start:
-        shapes.append("afade=t=in:st=0:d=1.2")
-    if limit_seconds and float(limit_seconds) > 8:
-        shapes.append(f"afade=t=out:st={float(limit_seconds) - 3:.2f}:d=3")
+        shapes.append(f"afade=t=in:st=0:d={min(1.2, (length or 7.2) / 6):.2f}")
+    if length and length > 2:
+        out_for = min(3.0, length / 4)
+        shapes.append(f"afade=t=out:st={length - out_for:.2f}:d={out_for:.2f}")
     fade = ["-af", ",".join(shapes)] if shapes else []
     tags = ["-metadata", f"title={title}", "-metadata", f"artist={artist}"]
 
@@ -729,8 +733,14 @@ def convert(ask: Ask):
     if ask.kind == "midi" and not midify_python()[0]:
         raise HTTPException(400, "MIDI needs Midify, the other app in this family: it does the "
                                  "listening. Install Midify and this appears straight away.")
-    if ask.limit_seconds and ask.limit_seconds < 30:
-        raise HTTPException(400, "Convert at least 30 seconds of it.")
+    # A second is a perfectly reasonable thing to want: a sample, a drum hit, one chord. The
+    # thirty second floor came from Midify, where there is no point handing a transcriber less
+    # than that, and it meant the scrubber would happily let you pick two seconds and then the
+    # conversion refused it. MIDI keeps a floor, because that one really is transcription.
+    if ask.limit_seconds and ask.limit_seconds < 1:
+        raise HTTPException(400, "A section has to be at least a second long.")
+    if ask.kind == "midi" and ask.limit_seconds and ask.limit_seconds < 10:
+        raise HTTPException(400, "MIDI needs at least ten seconds to listen to.")
     if ask.limit_seconds and ask.limit_seconds > MOST_SECONDS:
         raise HTTPException(400, f"The longest piece it will take is "
                                  f"{MOST_SECONDS // 60} minutes.")

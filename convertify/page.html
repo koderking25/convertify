@@ -442,8 +442,9 @@
         <button class="small ghost" data-grab="300">5 min</button>
         <button class="small ghost" id="grab-chorus">Middle bit 🎯</button>
       </div>
-      <p class="hint" id="section-hint">Type 2:45, or 1:02:30, or just a number of seconds. It eases
-        in and out so a piece taken from the middle does not start and stop mid-note. 🎚️</p>
+      <p class="hint" id="section-hint">Type 2:45, or 1:02:30, or just a number of seconds. As short
+        as one second is fine. It eases in and out, in proportion, so a piece taken from the middle
+        does not start or stop mid-note. 🎚️</p>
     </div>
     <p class="hint" id="piece-hint" style="margin-top:12px"></p>
   </section>
@@ -649,6 +650,7 @@ function paintKinds() {
         return;
       }
       S.kind = key; store.set("kind", key); paintKinds(); paintGo();
+      if (S.results.length) paintResults(S.pasted);   // the Convert buttons wear the flavour
     };
     box.append(b);
   }
@@ -697,13 +699,40 @@ function paintResults(pasted) {
     el.innerHTML = (v.thumb ? `<img src="${esc(v.thumb)}" alt="" loading="lazy">` : "") +
       `<div class="grow"><div class="t">${esc(v.title)}</div>
        <div class="meta">${esc(v.channel || "")}${mins ? " · " + mins : ""}</div></div>`;
-    const go = document.createElement("button");
-    go.className = "primary small"; go.textContent = "Choose this ✓";
-    go.onclick = () => choose({
+    const asPick = () => ({
       id: v.id, title: v.title, duration: v.duration, thumb: v.thumb, channel: v.channel,
       link: v.id ? `https://www.youtube.com/watch?v=${v.id}` : $("#q").value.trim(),
     });
+
+    // One press and it goes. Choosing a piece first is a second button, not a step on the way:
+    // most of the time the whole thing is what you want, and having to pick it first was one
+    // click too many for something used every day.
+    const go = document.createElement("button");
+    go.className = "primary small";
+    go.textContent = `Convert ${EMOJI[S.kind] || "🎵"}`;
+    go.onclick = () => {
+      const pick = asPick();
+      S.pick = pick;
+      S.whole = true;
+      paintPiece();
+      paintGo();
+      start(pick.link, go);
+    };
     el.append(go);
+
+    const bit = document.createElement("button");
+    bit.className = "small"; bit.textContent = "✂️";
+    bit.title = "Pick a section of this one first";
+    bit.setAttribute("aria-label", `Pick a section of ${v.title}`);
+    bit.onclick = () => {
+      choose(asPick());
+      S.whole = false;
+      if (S.to <= S.from) { S.from = 0; S.to = Math.min(30, v.duration || 30); }
+      paintPiece();
+      paintGo();
+      showTheCard("piece-card");
+    };
+    if (v.duration) el.append(bit);
     box.append(el);
   }
 }
