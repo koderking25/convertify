@@ -912,6 +912,40 @@ class DriveJob(BaseModel):
     folder: str | None = ""
 
 
+@app.get("/api/downloader")
+def downloader_state():
+    return downloader.state()
+
+
+def _busy():
+    return any(j.status in ("queued", "downloading", "converting") for j in JOBS.values())
+
+
+@app.post("/api/downloader/fix")
+def downloader_fix():
+    """Climb the next rung by hand, for when a song will not convert and you want it sorted now.
+
+    The same ladder the automatic path uses: the newest release first, then the newest nightly,
+    which is where YouTube fixes land before they reach a release."""
+    if _busy():
+        raise HTTPException(400, "Let the conversion finish first, then try this.")
+    rung, what = downloader.next_rung()
+    if not rung:
+        return {"changed": False, "said": f"The downloader is {what}. 👍"}
+    changed, said = downloader.install_newest(f"asked for, trying the {rung}", channel=rung)
+    downloader._climbed(rung, what)
+    return {"changed": changed, "said": said, "rung": rung}
+
+
+@app.post("/api/downloader/stable")
+def downloader_stable():
+    """Back to a release, for when a nightly turns out worse than the problem it was meant to fix."""
+    if _busy():
+        raise HTTPException(400, "Let the conversion finish first, then try this.")
+    changed, said = downloader.back_to_stable()
+    return {"changed": changed, "said": said}
+
+
 @app.get("/api/drives")
 def drives_now():
     """What is plugged in, with enough detail to decide anything about it."""

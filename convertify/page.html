@@ -15,7 +15,14 @@
     --shadow: 0 1px 2px rgba(10,40,25,.05), 0 8px 24px rgba(10,40,25,.06);
     --shadow-lift: 0 2px 4px rgba(10,40,25,.06), 0 14px 34px rgba(10,40,25,.10);
     --ring: 0 0 0 3px rgba(70,196,137,.28);
-    --quick: .16s cubic-bezier(.2,.7,.3,1);
+    /* A real spring, not a glide. Every hover, press and lift in the app hangs off this one
+       line, which is why it was the first thing to change. */
+    --quick: .34s linear(0, 0.006, 0.025 2.8%, 0.101 6.1%, 0.539 18.9%, 0.721 25.3%,
+             0.849 31.5%, 0.937 38.1%, 0.968 41.8%, 0.991 45.7%, 1.006 50.1%, 1.015 55%,
+             1.017 63.9%, 1.001 85.3%, 1);
+    --settle: .5s linear(0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%,
+              1.017, 1.067, 1.098 24.8%, 1.103, 1.102, 1.096 30.1%, 1.059 34.5%, 1.029 38.9%,
+              0.991 48.2%, 0.981 54.3%, 0.993 70.3%, 1.002 85%, 1);
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -271,6 +278,73 @@
   }
   .scrub-end.right { right: 0; }
 
+  /* ---------- the motion ---------- */
+
+  /* Things that appear animate in from nothing, with no script. @starting-style is the state
+     the browser starts from the first time an element is rendered, which is the piece that was
+     always missing: before it, a class and a timer were the only way. */
+  @media not (prefers-reduced-motion: reduce) {
+    .card, .chosen, #section-picker, .hit, .item {
+      transition: opacity .36s var(--quick), transform .36s var(--quick),
+                  box-shadow var(--quick), border-color var(--quick);
+    }
+    @starting-style {
+      .chosen, #section-picker, #work-card { opacity: 0; transform: translateY(12px) scale(.985); }
+      .hit { opacity: 0; transform: translateY(8px); }
+    }
+    /* Results arrive one after another rather than all at once. */
+    .hit:nth-child(1) { transition-delay: 0ms; }
+    .hit:nth-child(2) { transition-delay: 45ms; }
+    .hit:nth-child(3) { transition-delay: 90ms; }
+    .hit:nth-child(4) { transition-delay: 135ms; }
+    .hit:nth-child(5) { transition-delay: 180ms; }
+
+    /* History rows rise as you reach them. Pure CSS scroll timeline: no observer, no script. */
+    .item {
+      animation: rise linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 50%;
+    }
+    @keyframes rise { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+
+    /* The full stop breathes while something is being made. */
+    body.working header h1 .dot { animation: beat 1.5s ease-in-out infinite; }
+    @keyframes beat { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
+    /* A press that lands rather than just depresses. */
+    .btn-go:active:not(:disabled) { transition-duration: .08s; }
+
+    /* The tab crossfade, when the browser takes over the swap. */
+    ::view-transition-old(root) { animation: fade-out .22s both; }
+    ::view-transition-new(root) { animation: fade-in .28s both; }
+    @keyframes fade-out { to { opacity: 0; transform: translateY(-6px); } }
+    @keyframes fade-in { from { opacity: 0; transform: translateY(8px); } }
+  }
+
+  /* The chosen bar gets the bouncier curve: it is the one element that should feel like it
+     landed, because choosing something is the moment the app starts being about your song. */
+  .chosen { transition: opacity .42s var(--settle), transform .42s var(--settle); }
+
+  /* The time under your cursor on the scrubber. */
+  .peek {
+    position: absolute; top: -9px; transform: translateX(-50%); padding: 4px 9px;
+    border-radius: 8px; background: var(--ink); color: var(--bg); font-size: 12px;
+    font-weight: 700; font-variant-numeric: tabular-nums; pointer-events: none; opacity: 0;
+    transition: opacity .14s ease; white-space: nowrap; z-index: 2;
+  }
+  .grip.snapped { background: var(--accent-2); box-shadow: 0 0 0 5px var(--accent-soft); }
+
+  /* Placeholder rows while a search is in flight. */
+  .bone { display: flex; gap: 12px; align-items: center; padding: 10px 12px;
+          border: 1px solid var(--line-soft); border-radius: 14px; background: var(--bg-2); }
+  .bone i { display: block; border-radius: 7px; background: var(--line);
+            background-image: linear-gradient(90deg, transparent, var(--line-soft), transparent);
+            background-size: 220% 100%; animation: shimmer 1.25s linear infinite; }
+  .bone .a { width: 84px; height: 47px; flex: none; border-radius: 9px; }
+  .bone .b { height: 11px; width: 68%; margin-bottom: 7px; }
+  .bone .c { height: 9px; width: 38%; }
+  @keyframes shimmer { from { background-position: 180% 0; } to { background-position: -80% 0; } }
+
   [hidden] { display: none !important; }
 
   @media (max-width: 560px) {
@@ -350,6 +424,7 @@
         <div class="scrub-chosen" id="scrub-chosen"></div>
         <button class="grip" id="grip-a" aria-label="Where the section starts"></button>
         <button class="grip" id="grip-b" aria-label="Where the section ends"></button>
+        <span class="peek" id="peek">0:00</span>
         <span class="scrub-end" id="scrub-left">0:00</span>
         <span class="scrub-end right" id="scrub-right"></span>
       </div>
@@ -439,6 +514,7 @@
   <span id="dl-note"></span>
   <span id="ver-note"></span>
   <button id="check-update">Check for updates</button>
+  <button id="fix-downloader" title="The newest release, then the newest nightly">Fix the downloader</button>
 </footer>
 
 <script>
@@ -592,7 +668,11 @@ async function doSearch() {
   if (q.length < 2) { $("#q").focus(); return; }
   const b = $("#search");
   b.disabled = true; b.textContent = "Looking…";
-  $("#results").innerHTML = `<p class="meta">Rummaging through YouTube… 🧐</p>`;
+  $("#results").innerHTML = calm.matches
+    ? `<p class="meta">Rummaging through YouTube… 🧐</p>`
+    : Array.from({ length: 3 }, () =>
+        `<div class="bone"><i class="a"></i><div class="grow"><i class="b"></i><i class="c"></i></div></div>`
+      ).join("");
   try {
     const d = await api(`/api/search?q=${encodeURIComponent(q)}`);
     S.results = d.results || [];
@@ -632,6 +712,21 @@ function paintResults(pasted) {
 S.pick = null;          // {id, title, duration, thumb, channel}
 S.whole = true;         // all of it, or a section
 S.from = 0; S.to = 30;  // the section, in seconds
+
+// A number that travels to its new value instead of jumping there. The element remembers where
+// it is, so two changes in quick succession do not fight each other.
+function countTo(el, to, asText) {
+  const from = Number(el.dataset.at ?? to);
+  el.dataset.at = to;
+  if (calm.matches || from === to) { el.textContent = asText(to); return; }
+  const began = performance.now(), span = 380;
+  const step = (now) => {
+    const t = Math.min(1, (now - began) / span);
+    el.textContent = asText(from + (to - from) * (1 - Math.pow(1 - t, 3)));
+    if (t < 1 && Number(el.dataset.at) === to) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
 
 function clock(seconds) {
   seconds = Math.max(0, Math.round(Number(seconds) || 0));
@@ -696,7 +791,7 @@ function paintPiece() {
   $("#scrub-right").textContent = clock(dur);
   if (document.activeElement !== $("#from-at")) $("#from-at").value = clock(S.from);
   if (document.activeElement !== $("#to-at")) $("#to-at").value = clock(S.to);
-  $("#section-length").textContent = clock(S.to - S.from);
+  countTo($("#section-length"), S.to - S.from, clock);
 }
 
 function paintGo() {
@@ -714,13 +809,25 @@ function showTheCard(id) {
   card.scrollIntoView({ behavior: calm.matches ? "auto" : "smooth", block: "center" });
 }
 
+// Round times are where people actually want to cut, so the grips catch on them slightly.
+const ROUND_AT = [15, 30, 45, 60, 90, 120, 150, 180, 240, 300, 600, 900];
+function nearRound(at, duration) {
+  const close = Math.max(2, duration * 0.01);
+  for (const r of ROUND_AT) {
+    if (r <= duration && Math.abs(at - r) < close) return { at: r, stuck: true };
+  }
+  return { at, stuck: false };
+}
+
 /* dragging the two grips */
 function dragging(grip, which) {
   const move = (e) => {
     const box = $("#scrub").getBoundingClientRect();
     const x = (e.touches ? e.touches[0].clientX : e.clientX) - box.left;
     const dur = (S.pick && S.pick.duration) || 0;
-    const at = Math.max(0, Math.min(1, x / box.width)) * dur;
+    const raw = Math.max(0, Math.min(1, x / box.width)) * dur;
+    const { at, stuck } = nearRound(raw, dur);
+    grip.classList.toggle("snapped", stuck);
     if (which === "a") S.from = Math.min(at, S.to - 1);
     else S.to = Math.max(at, S.from + 1);
     paintPiece();
@@ -729,10 +836,14 @@ function dragging(grip, which) {
   const stop = () => {
     removeEventListener("pointermove", move);
     removeEventListener("pointerup", stop);
+    grip.classList.remove("snapped");
   };
   grip.addEventListener("pointerdown", (e) => {
     e.preventDefault();
-    grip.setPointerCapture && grip.setPointerCapture(e.pointerId);
+    // Capturing the pointer keeps the drag alive if the cursor leaves the grip, which is nice
+    // to have and not worth the drag itself. It used to come first and unguarded, so when it
+    // threw, the two lines that make dragging work at all never ran.
+    try { grip.setPointerCapture(e.pointerId); } catch {}
     addEventListener("pointermove", move);
     addEventListener("pointerup", stop);
   });
@@ -822,13 +933,15 @@ function paintJobs() {
   const was = busy;
   busy = !!live;
   $("#stage").classList.toggle("live", busy);
+  document.body.classList.toggle("working", busy);
   const last = S.jobs[0];
   target = live ? (live.progress || 0) : (last && last.status === "done" ? 1 : 0);
   // It used to say "Done ✅" after anything at all, including a conversion that failed.
   setText($("#viz-what"), live ? live.stage : !last ? ""
     : last.status === "error" ? "That one did not work 😖"
     : last.status === "cancelled" ? "Stopped" : "Done ✅");
-  setText($("#viz-pct"), live ? `${Math.round((live.progress || 0) * 100)}%` : "");
+  if (live) countTo($("#viz-pct"), (live.progress || 0) * 100, (n) => `${Math.round(n)}%`);
+  else { $("#viz-pct").textContent = ""; delete $("#viz-pct").dataset.at; }
   if (busy && !was) wake();
   if (!busy && was) wake();               // one more pass so the bar settles where it stopped
 
@@ -1002,7 +1115,7 @@ async function refreshHistory() {
   catch { /* the engine will be back; the list is not worth a scene */ }
 }
 
-function showTab(name) {
+function reallyShowTab(name) {
   for (const t of ["convert", "history"]) {
     $(`#panel-${t}`).hidden = t !== name;
     $(`#tab-${t}`).classList.toggle("on", t === name);
@@ -1010,6 +1123,14 @@ function showTab(name) {
   }
   store.set("tab", name);
   if (name === "history") refreshHistory();
+}
+
+function showTab(name) {
+  // The browser crossfades the two panels for us. If it cannot, the swap still happens.
+  if (!calm.matches && document.startViewTransition) {
+    try { document.startViewTransition(() => reallyShowTab(name)); return; } catch {}
+  }
+  reallyShowTab(name);
 }
 
 /* ---------- the rest of the furniture ---------- */
@@ -1028,6 +1149,18 @@ $("#just-a-bit").onclick = () => {
 };
 dragging($("#grip-a"), "a");
 dragging($("#grip-b"), "b");
+
+// The time under your cursor, so picking a moment does not mean guessing then reading a number.
+$("#scrub").addEventListener("pointermove", (e) => {
+  const dur = (S.pick && S.pick.duration) || 0;
+  if (!dur) return;
+  const box = $("#scrub").getBoundingClientRect();
+  const share = Math.max(0, Math.min(1, (e.clientX - box.left) / box.width));
+  $("#peek").style.left = (share * 100) + "%";
+  $("#peek").textContent = clock(share * dur);
+  $("#peek").style.opacity = "1";
+});
+$("#scrub").addEventListener("pointerleave", () => { $("#peek").style.opacity = "0"; });
 
 for (const [box, which] of [["#from-at", "a"], ["#to-at", "b"]]) {
   $(box).addEventListener("input", () => {
@@ -1131,6 +1264,21 @@ $("#drive-eject").onclick = async () => {
   } catch (e) { driveSaid(e.message); }
 };
 
+/* ---------- keeping up with YouTube ---------- */
+$("#fix-downloader").onclick = async () => {
+  const b = $("#fix-downloader");
+  const was = b.textContent;
+  b.disabled = true; b.textContent = "Sorting it out…";
+  try {
+    const r = await api("/api/downloader/fix", { method: "POST" });
+    say(r.said || "Nothing to change.", true);
+    const now = await api("/api/downloader");
+    $("#dl-note").textContent = `Downloader ${now.version}`
+      + (now.channel === "nightly" ? " (nightly)" : "");
+  } catch (e) { say(e.message, true); }
+  finally { b.disabled = false; b.textContent = was; }
+};
+
 $("#tab-convert").onclick = () => showTab("convert");
 $("#tab-history").onclick = () => showTab("history");
 $("#hist-q").oninput = (e) => { S.histQuery = e.target.value; renderHistory(); };
@@ -1197,6 +1345,10 @@ api("/api/status").then(s => {
   paintKinds();
   paintWhere();
   $("#dl-note").textContent = `Downloader ${s.downloader}`;
+  // Say when it is on a nightly, because that is a deliberate state and worth knowing.
+  api("/api/downloader").then(d => {
+    if (d.channel === "nightly") $("#dl-note").textContent = `Downloader ${d.version} (nightly)`;
+  }).catch(() => {});
   $("#ver-note").textContent = `Convertify ${s.version}`;
   paintDrives(s.drives);                   // refreshDrives keeps it current from here on
   paintPiece();

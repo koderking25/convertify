@@ -82,40 +82,72 @@ def youtube_moved(message):
     return any(sign in low for sign in YOUTUBE_MOVED)
 
 
-def same_version(a, b):
-    """Is this the same release, written two ways?
+def parts(v):
+    """A version as numbers, so two spellings of one release compare equal.
 
-    The installed copy says 2026.08.19 and PyPI says 2026.8.19. Comparing the text would call
-    those different every day and reinstall the same thing for ever."""
-    def parts(v):
-        out = []
-        for piece in (v or "").replace("-", ".").split("."):
-            out.append(int(piece) if piece.isdigit() else piece)
-        return out
+    The installed copy says 2026.08.19 where PyPI says 2026.8.19, and a nightly installs as
+    2026.12.07.232651 where PyPI calls it 2026.12.7.232651.dev0. Comparing the text would call
+    each of those a different release every day and reinstall the same thing for ever."""
+    out = []
+    for piece in (v or "").replace("-", ".").split("."):
+        if not piece:
+            continue
+        if piece.isdigit():
+            out.append(int(piece))
+        elif piece.startswith(("dev", "rc", "a", "b", "post")):
+            break                                          # a channel marker, not part of the number
+        else:
+            out.append(piece)
+    return out
+
+
+def same_version(a, b):
+    """Is this the same release, written two ways?"""
     return bool(a) and bool(b) and parts(a) == parts(b)
 
 
-def newest_version(timeout=15):
-    """What the newest downloader is called, or None if the question cannot be answered."""
+def newer(a, b):
+    """Is a a later release than b?"""
+    return bool(a) and parts(a) > parts(b or "")
+
+
+def is_nightly(v):
+    return "dev" in (v or "") or bool(parts(v) and len(parts(v)) > 3)
+
+
+def newest_version(timeout=15, channel="stable"):
+    """What the newest downloader is called, or None if the question cannot be answered.
+
+    Two channels. "stable" is what PyPI calls the current release. "nightly" is the newest
+    pre-release, which is where YouTube fixes actually land first: when YouTube changes
+    something, the fix is usually in a nightly a day or more before it is in a release. On the
+    day this was written stable was 2026.12.6 and the nightly was 2026.12.7."""
     try:
         with urllib.request.urlopen(PYPI, timeout=timeout) as answer:
-            return json.load(answer)["info"]["version"]
+            body = json.load(answer)
     except Exception:                                      # noqa: BLE001
         return None
+    if channel == "stable":
+        return body["info"]["version"]
+    pre = [v for v in body.get("releases", {}) if is_nightly(v)]
+    if not pre:
+        return None
+    return max(pre, key=parts)
 
 
-def install_newest(reason="routine"):
-    """Install the newest downloader. Returns (changed, what to say about it)."""
+def install_newest(reason="routine", channel="stable"):
+    """Install the newest downloader from a channel. Returns (changed, what to say about it)."""
     before = installed_version()
     uv = shutil.which("uv")
-    cmd = ([uv, "pip", "install", "--python", sys.executable, "-U", "yt-dlp[default]"] if uv
-           else [sys.executable, "-m", "pip", "install", "-U", "yt-dlp[default]"])
+    pre = ["--pre"] if channel == "nightly" else []
+    cmd = ([uv, "pip", "install", "--python", sys.executable, *pre, "-U", "yt-dlp[default]"] if uv
+           else [sys.executable, "-m", "pip", "install", *pre, "-U", "yt-dlp[default]"])
     try:
         run = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)
     except subprocess.TimeoutExpired:
         return False, "The downloader update took too long and was left alone."
     record = _read()
-    record.update({"last_try": time.time(), "reason": reason})
+    record.update({"last_try": time.time(), "reason": reason, "channel": channel})
     if run.returncode != 0:
         record["last_error"] = (run.stderr or "")[-300:]
         _write(record)
@@ -171,18 +203,119 @@ def routine_check(busy=lambda: False, note=None):
     return changed, said
 
 
+# One rung at a time, and no faster than this per rung. Short, because when YouTube changes
+# something the person is sitting there with a song that will not convert.
+RUNG_GAP = 10 * 60
+
+
+def _rungs():
+    return _read().get("rungs", {})
+
+
+def _climbed(rung, version):
+    record = _read()
+    rungs = dict(record.get("rungs", {}))
+    rungs[rung] = {"when": time.time(), "version": version}
+    record["rungs"] = rungs
+    _write(record)
+
+
+def next_rung(installed=None):
+    """What to try next when a download failed because YouTube moved something.
+
+    A ladder, not a single step. First the newest release, because that is the safe thing and
+    usually enough. If that is already installed, or it was tried and the download still fails,
+    the newest nightly, which is where YouTube fixes actually land first. Nothing after that:
+    repeating an install that did not help is not adaptation, it is just waiting.
+
+    Returns (rung, version) or (None, why not).
+    """
+    installed = installed or installed_version()
+    now = time.time()
+    rungs = _rungs()
+
+    stable = newest_version(channel="stable")
+    if stable and newer(stable, installed):
+        if now - rungs.get("stable", {}).get("when", 0) >= RUNG_GAP:
+            return "stable", stable
+
+    nightly = newest_version(channel="nightly")
+    if nightly and newer(nightly, installed):
+        if now - rungs.get("nightly", {}).get("when", 0) >= RUNG_GAP:
+            return "nightly", nightly
+
+    if not stable and not nightly:
+        return None, "no internet"
+    return None, "already on the newest there is"
+
+
 def update_because_it_failed(message, busy=lambda: False, note=None):
-    """A download failed in a way that says YouTube moved something. Update now, if allowed."""
-    if not youtube_moved(message) or busy() or not allowed_after_failure():
+    """A download failed in a way that says YouTube moved something. Climb a rung, if allowed."""
+    if not youtube_moved(message) or busy():
         return False, None
-    changed, said = install_newest("a download failed")
+    remember_signature(message)
+    rung, what = next_rung()
+    if not rung:
+        if note:
+            note(f"A download failed and the downloader is {what}. {message[:90]}")
+        return False, None
+    changed, said = install_newest(f"a download failed, trying the {rung} downloader", channel=rung)
+    _climbed(rung, what)
     if note:
-        note(said if changed else f"A download failed and the downloader was already current. {message[:90]}")
+        note(said if changed else f"Tried the {rung} downloader and nothing changed. {message[:90]}")
     return changed, said
+
+
+def back_to_stable(note=None):
+    """Go back to a release, for when a nightly turns out to be worse than the problem."""
+    if not is_nightly(installed_version()):
+        return False, "It is already on a release, not a nightly."
+    uv = shutil.which("uv")
+    newest = newest_version(channel="stable")
+    if not newest:
+        return False, "Could not reach PyPI to find a release to go back to."
+    spec = f"yt-dlp[default]=={newest}"
+    cmd = ([uv, "pip", "install", "--python", sys.executable, spec] if uv
+           else [sys.executable, "-m", "pip", "install", spec])
+    try:
+        run = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return False, "Going back took too long and was left alone."
+    if run.returncode != 0:
+        return False, "Could not go back to a release just now."
+    after = _version_after_install()
+    record = _read()
+    record.update({"version": after, "channel": "stable", "rungs": {}})
+    _write(record)
+    said = f"Went back to the {after} release."
+    if note:
+        note(said)
+    return True, said
+
+
+# Failures that look like YouTube moving something but match nothing known. Kept so the list of
+# signs can grow from what actually happens rather than from guesswork.
+def remember_signature(message):
+    low = (message or "").lower()
+    if any(sign in low for sign in YOUTUBE_MOVED):
+        return
+    try:
+        record = _read()
+        seen = list(record.get("unknown", []))
+        short = " ".join((message or "").split())[:160]
+        if short and short not in seen:
+            seen.append(short)
+            record["unknown"] = seen[-12:]
+            _write(record)
+    except Exception:                                      # noqa: BLE001
+        pass
 
 
 def state():
     """For the health card."""
     record = _read()
-    return {"version": installed_version(), "last_checked": record.get("last_try"),
-            "last_updated": record.get("last_success"), "last_error": record.get("last_error")}
+    here = installed_version()
+    return {"version": here, "last_checked": record.get("last_try"),
+            "last_updated": record.get("last_success"), "last_error": record.get("last_error"),
+            "channel": "nightly" if is_nightly(here) else "stable",
+            "rungs": record.get("rungs", {}), "unknown": record.get("unknown", [])}

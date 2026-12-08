@@ -31,10 +31,11 @@ def check(name, ok, detail=""):
 
 def pretend(newest="2026.11.01", installed="2026.08.19", works=True):
     """Stand in for PyPI and for the installer."""
-    downloader.newest_version = lambda timeout=15: newest
+    # Two channels now: the newest release, and the nightly where YouTube fixes land first.
+    downloader.newest_version = lambda timeout=15, channel="stable": newest
     downloader.installed_version = lambda: installed
 
-    def fake_install(reason="routine"):
+    def fake_install(reason="routine", channel="stable"):
         installs.append(reason)
         record = downloader._read()
         record.update({"last_try": time.time(), "last_success": time.time() if works else 0,
@@ -102,12 +103,20 @@ def main():
     changed, _ = downloader.update_because_it_failed("Private video. Sign in")
     check("a private video does not", not changed and not installs)
 
+    # It climbs a ladder rather than repeating a step. The first failure reaches for the newest
+    # release; a second failure straight afterwards does not reinstall that release, it reaches
+    # for the nightly, which is where YouTube fixes land before they reach a release. A third
+    # does nothing, because reinstalling what did not help is just waiting with extra steps.
     forget(); pretend()
     downloader.update_because_it_failed("HTTP Error 403: Forbidden")
-    before = len(installs)
+    first = list(installs)
     downloader.update_because_it_failed("HTTP Error 403: Forbidden")
-    check("it will not reinstall over and over within the hour", len(installs) == before,
-          f"{len(installs)} installs")
+    second = installs[len(first):]
+    check("a second failure reaches further rather than repeating itself",
+          len(second) == 1 and "nightly" in second[0], f"{installs}")
+    downloader.update_because_it_failed("HTTP Error 403: Forbidden")
+    check("and a third does nothing, having run out of rungs",
+          len(installs) == len(first) + 1, f"{len(installs)} installs")
 
     forget(); pretend(works=False)
     changed, said = downloader.update_because_it_failed("HTTP Error 403: Forbidden")
